@@ -27,7 +27,7 @@ The project is inspired by [pyroomacoustics](https://github.com/LCAV/pyroomacous
 
 William (Zhiwen) Chen (willc@illinois.edu, [LinkedIn](https://www.linkedin.com/in/william-chen-821300149/)), *Co-Founder & Designer*
 
-Evan M. Matthews (evanmm3@illinois.edu, [LinkedIn](https://www.linkedin.com/in/ematth)), *Co-Founder & Programmer*
+Evan M. Matthews (ematth1@outlook.com, [LinkedIn](https://www.linkedin.com/in/ematth)), *Co-Founder & Programmer*
 
 <!------------------------------------------------------------------->
 
