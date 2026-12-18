@@ -6,14 +6,32 @@ Scene facts are from the BRAS documentation, appendix "Complex rooms".
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import sys
 
 VALIDATION_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = VALIDATION_DIR.parent
 EXTRACTED_DIR = VALIDATION_DIR / "data" / "extracted"
 GENERATED_DIR = VALIDATION_DIR / "generated"
 REPORTS_DIR = VALIDATION_DIR / "reports"
-SEICHE_CLI = REPO_DIR / "build" / "release" / "SeicheCLI"
+
+
+def _resolve_seiche_cli() -> Path:
+    env_override = os.environ.get("SEICHE_CLI")
+    if env_override:
+        return Path(env_override)
+    exe = "SeicheCLI.exe" if sys.platform == "win32" else "SeicheCLI"
+    release_cli = REPO_DIR / "build" / "release" / exe
+    if release_cli.exists():
+        return release_cli
+    test_cli = REPO_DIR / "build" / "test" / exe
+    if test_cli.exists():
+        return test_cli
+    return release_cli
+
+
+SEICHE_CLI = _resolve_seiche_cli()
 
 BRAS_CITATION = (
     "BRAS - Benchmark for Room Acoustical Simulation (Aspöck, Brinkmann, Ackermann, "

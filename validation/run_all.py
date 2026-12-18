@@ -83,7 +83,7 @@ def main() -> None:
     parser.add_argument("--save-baseline", action="store_true", help="snapshot VALIDATION_SUMMARY.json as baseline_snapshot.json")
     args = parser.parse_args()
 
-    tier1_analytical.run_all()
+    t1_gates = tier1_analytical.run_all()
     t2_all = {sid: compare.run_scene(sid, args.rerun) for sid in sorted(SCENES)}
     compare.write_tier2_summary(t2_all)
     t3_all = {sid: binaural.run_scene(sid, args.rerun) for sid in sorted(SCENES)}
@@ -94,6 +94,8 @@ def main() -> None:
         shutil.copy2(REPORTS_DIR / "VALIDATION_SUMMARY.json", REPORTS_DIR / "baseline_snapshot.json")
         shutil.copy2(REPORTS_DIR / "VALIDATION_SUMMARY.md", REPORTS_DIR / "baseline_snapshot.md")
         print(f"Saved baseline snapshot to {REPORTS_DIR / 'baseline_snapshot.md'}")
+    if any(not g.passed for g in t1_gates):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,124 @@
+name: BRAS Real-Room Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      scene:
+        description: "BRAS room(s) to benchmark"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - CR2
+          - CR3
+          - CR4
+  schedule:
+    # Weekly full 3-tier BRAS benchmark (Mondays at 06:00 UTC)
+    - cron: "0 6 * * 1"
+
+concurrency:
+  group: bras-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bras-validation:
+    name: BRAS Tier 1-3 Validation (${{ inputs.scene || 'all' }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          aqtsource: "git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7"
+          py7zrversion: ">=1.1.3"
+          version: "6.12.0"
+          modules: "qtmultimedia"
+          cache: true
+
+      - name: Platform dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y ninja-build libeigen3-dev libgl1-mesa-dev libglu1-mesa-dev libsndfile1
+
+      - name: Build SeicheCLI (Release)
+        run: |
+          cmake --preset release
+          cmake --build --preset release --target SeicheCLI
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: validation/uv.lock
+
+      - name: Cache BRAS dataset
+        uses: actions/cache@v4
+        with:
+          path: validation/data
+          key: bras-dataset-v1-${{ inputs.scene || 'all' }}
+          restore-keys: |
+            bras-dataset-v1-all
+            bras-dataset-v1-
+
+      - name: Fetch and prepare BRAS scene(s)
+        env:
+          SCENE: ${{ inputs.scene || 'all' }}
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          if [ "$SCENE" = "all" ]; then
+            SCENES="CR2 CR3 CR4"
+          else
+            SCENES="$SCENE"
+          fi
+          python3 validation/bras/fetch.py --scenes $SCENES
+          for s in $SCENES; do
+            uv run --project validation --frozen python -I validation/bras/prepare.py --scene "$s"
+          done
+
+      - name: Run validation benchmarks
+        env:
+          SCENE: ${{ inputs.scene || 'all' }}
+          QT_QPA_PLATFORM: offscreen
+          MPLCONFIGDIR: /tmp/mpl_seiche
+        run: |
+          if [ "$SCENE" = "all" ]; then
+            uv run --project validation --frozen python -I validation/run_all.py --rerun
+          else
+            uv run --project validation --frozen python -I validation/tier1_analytical.py
+            uv run --project validation --frozen python -I validation/compare.py --scene "$SCENE" --rerun
+            uv run --project validation --frozen python -I validation/binaural.py --scene "$SCENE" --rerun
+          fi
+
+      - name: Publish validation summary
+        if: always()
+        env:
+          SCENE: ${{ inputs.scene || 'all' }}
+        run: |
+          if [ "$SCENE" = "all" ] && [ -f validation/reports/VALIDATION_SUMMARY.md ]; then
+            cat validation/reports/VALIDATION_SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            if [ -f validation/reports/tier1-analytical.md ]; then
+              sed '/^## Detailed Diagnostics$/,$d' validation/reports/tier1-analytical.md >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ -f "validation/reports/${SCENE}.md" ]; then
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              cat "validation/reports/${SCENE}.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if [ -f "validation/reports/${SCENE}-binaural.md" ]; then
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              cat "validation/reports/${SCENE}-binaural.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+      - name: Upload BRAS validation reports and auralizations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bras-validation-${{ inputs.scene || 'all' }}
+          path: |
+            validation/reports/
+            validation/generated/*/auralizations/*.wav
+          if-no-files-found: warn

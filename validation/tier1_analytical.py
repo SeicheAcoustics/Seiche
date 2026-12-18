@@ -1352,4 +1352,6 @@ def run_all() -> list[GateResult]:
 
 
 if __name__ == "__main__":
-    run_all()
+    gates = run_all()
+    if any(not g.passed for g in gates):
+        sys.exit(1)
