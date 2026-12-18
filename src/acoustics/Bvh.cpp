@@ -152,7 +152,8 @@ void Bvh::buildRecursive(int nodeIdx, int start, int end) {
 }
 
 bool Bvh::intersectAABB(const Vec3f& origin, const Vec3f& invDir,
-                         const AABB& box, float tMin, float tMax) const {
+                         const AABB& box, float tMin, float tMax,
+                         float* tEntry) const {
     for (int i = 0; i < 3; ++i) {
         float t1 = (box.min[i] - origin[i]) * invDir[i];
         float t2 = (box.max[i] - origin[i]) * invDir[i];
@@ -161,6 +162,7 @@ bool Bvh::intersectAABB(const Vec3f& origin, const Vec3f& invDir,
         tMax = std::min(tMax, t2);
         if (tMin > tMax) return false;
     }
+    if (tEntry) *tEntry = tMin;
     return true;
 }
 
@@ -170,17 +172,25 @@ BvhHit Bvh::closestHit(const Vec3f& origin, const Vec3f& dir, float tMin) const 
 
     Vec3f invDir(1.0f / dir.x(), 1.0f / dir.y(), 1.0f / dir.z());
 
-    // Stack-based traversal
-    int stack[64];
+    float rootEntry = 0.0f;
+    if (!intersectAABB(origin, invDir, nodes_[0].bounds, tMin, result.t, &rootEntry))
+        return result;
+
+    // Front-to-back stack-based traversal
+    struct StackEntry {
+        int nodeIdx;
+        float tNear;
+    };
+    StackEntry stack[64];
     int stackPtr = 0;
-    stack[stackPtr++] = 0;
+    stack[stackPtr++] = {0, rootEntry};
 
     while (stackPtr > 0) {
-        int nodeIdx = stack[--stackPtr];
-        const BvhNode& node = nodes_[nodeIdx];
-
-        if (!intersectAABB(origin, invDir, node.bounds, tMin, result.t))
+        StackEntry top = stack[--stackPtr];
+        if (top.tNear >= result.t)
             continue;
+
+        const BvhNode& node = nodes_[top.nodeIdx];
 
         if (node.isLeaf()) {
             for (int i = 0; i < node.primCount; ++i) {
@@ -192,8 +202,24 @@ BvhHit Bvh::closestHit(const Vec3f& origin, const Vec3f& dir, float tMin) const 
                 }
             }
         } else {
-            stack[stackPtr++] = node.leftChild;
-            stack[stackPtr++] = node.rightChild;
+            float tLeft = 0.0f, tRight = 0.0f;
+            bool hitLeft  = intersectAABB(origin, invDir, nodes_[node.leftChild].bounds,  tMin, result.t, &tLeft);
+            bool hitRight = intersectAABB(origin, invDir, nodes_[node.rightChild].bounds, tMin, result.t, &tRight);
+
+            if (hitLeft && hitRight) {
+                // Push farther child first so nearer child is popped first
+                if (tLeft <= tRight) {
+                    stack[stackPtr++] = {node.rightChild, tRight};
+                    stack[stackPtr++] = {node.leftChild,  tLeft};
+                } else {
+                    stack[stackPtr++] = {node.leftChild,  tLeft};
+                    stack[stackPtr++] = {node.rightChild, tRight};
+                }
+            } else if (hitLeft) {
+                stack[stackPtr++] = {node.leftChild, tLeft};
+            } else if (hitRight) {
+                stack[stackPtr++] = {node.rightChild, tRight};
+            }
         }
     }
 

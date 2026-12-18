@@ -1056,16 +1056,11 @@ void Viewport3D::wheelEvent(QWheelEvent* event) {
     if (placementMode_ && activePointIndex_ >= 0) {
         adjustActivePointDistance(delta > 0 ? 0.1f : -0.1f);
     } else {
-        // Zoom toward the surface under the cursor: shift the target by the same
-        // fraction the distance changed, so that point stays put on screen.
-        auto hit = getIntersectionPoint(event->position().toPoint());
-        float oldDist = camera_.distance();
-        camera_.zoom(delta, getRealWorldSize());
-        if (hit && oldDist > 0.0f) {
-            Vec3f p = (hit->point - modelCenter_) * scaleFactor_;
-            Vec3f t = camera_.target();
-            camera_.setTarget(t + (p - t) * (1.0f - camera_.distance() / oldDist));
-        }
+        // Zoom toward the surface under the cursor
+        std::optional<Vec3f> focus;
+        if (auto hit = getIntersectionPoint(event->position().toPoint()))
+            focus = (hit->point - modelCenter_) * scaleFactor_;
+        camera_.zoom(delta, getRealWorldSize(), focus);
     }
     update();
     QOpenGLWidget::wheelEvent(event);
@@ -1077,6 +1072,7 @@ static bool isMoveKey(int key) {
     case Qt::Key_S: case Qt::Key_Down:
     case Qt::Key_A: case Qt::Key_Left:
     case Qt::Key_D: case Qt::Key_Right:
+    case Qt::Key_J: case Qt::Key_K:
         return true;
     default:
         return false;
@@ -1086,17 +1082,21 @@ static bool isMoveKey(int key) {
 void Viewport3D::stepKeyMovement() {
     // Clamp so a stalled frame doesn't make the camera jump
     const float dt = std::min(moveClock_.restart() / 1000.0f, 0.1f);
-    float right = 0.0f, forward = 0.0f;
+    float right = 0.0f, forward = 0.0f, zoomIn = 0.0f;
     for (int key : heldMoveKeys_) {
         switch (key) {
         case Qt::Key_W: case Qt::Key_Up:    forward += 1.0f; break;
         case Qt::Key_S: case Qt::Key_Down:  forward -= 1.0f; break;
         case Qt::Key_A: case Qt::Key_Left:  right -= 1.0f;   break;
         case Qt::Key_D: case Qt::Key_Right: right += 1.0f;   break;
+        case Qt::Key_J:                     zoomIn += 1.0f;  break;
+        case Qt::Key_K:                     zoomIn -= 1.0f;  break;
         }
     }
     const float step = 1.0f * camera_.distance() * dt;  // one camera distance per second
     camera_.pan(right * step, forward * step);
+    // Toward the view center; 10 wheel notches per second
+    if (zoomIn != 0.0f) camera_.zoom(zoomIn * 10.0f * dt, getRealWorldSize());
 }
 
 void Viewport3D::keyReleaseEvent(QKeyEvent* event) {

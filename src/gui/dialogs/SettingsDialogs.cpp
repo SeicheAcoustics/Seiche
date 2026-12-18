@@ -263,6 +263,7 @@ KeyboardShortcutsDialog::KeyboardShortcutsDialog(QWidget* parent)
         {"Clear All Points",     "C"},
         {"Move View",            "W/A/S/D, Arrows"},
         {"Zoom Toward Cursor",   "Mouse Wheel"},
+        {"Zoom In / Out",        "J / K"},
         {"Exit",                 "Ctrl+Q"},
     };
 

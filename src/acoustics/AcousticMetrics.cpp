@@ -42,7 +42,7 @@ std::vector<float> schroederCurveDb(const std::vector<float>& rir) {
 }
 
 static float fitRT(const std::vector<float>& edcDb, int sampleRate,
-                    float startDb, float endDb) {
+                   float startDb, float endDb) {
     if (edcDb.empty() || sampleRate <= 0) return 0.0f;
 
     int startIdx = -1, endIdx = -1;
@@ -81,7 +81,27 @@ static float fitRT(const std::vector<float>& edcDb, int sampleRate,
 }
 
 RTResult computeRT(const std::vector<float>& rir, int sampleRate) {
-    auto edcDb = schroederCurveDb(rir);
+    if (rir.empty() || sampleRate <= 0) return {};
+
+    // ISO 3382-1 direct-sound onset detection (-20 dB relative to peak amplitude)
+    // so propagation pre-delay silence before the direct wave does not bias EDT.
+    float peakAbs = 0.0f;
+    for (float s : rir)
+        peakAbs = std::max(peakAbs, std::abs(s));
+    if (peakAbs < 1e-15f)
+        return {};
+
+    const float onsetThresh = 0.1f * peakAbs; // -20 dB
+    size_t onsetIdx = 0;
+    for (size_t i = 0; i < rir.size(); ++i) {
+        if (std::abs(rir[i]) >= onsetThresh) {
+            onsetIdx = i;
+            break;
+        }
+    }
+
+    std::vector<float> activeRir(rir.begin() + static_cast<std::ptrdiff_t>(onsetIdx), rir.end());
+    auto edcDb = schroederCurveDb(activeRir);
     if (edcDb.empty()) return {};
 
     RTResult result;
@@ -125,13 +145,13 @@ SPLResult computeSPL(
     std::array<double, NUM_FREQ_BANDS> rayEnergyPerBand{};
 
     for (const auto& is : imageSources) {
-        double bandAvg = 0.0;
+        double bandEnergySum = 0.0;
         for (int b = 0; b < NUM_FREQ_BANDS; ++b) {
-            bandAvg += is.attenuation[b];
-            imageEnergyPerBand[b] += static_cast<double>(is.attenuation[b]) * is.attenuation[b];
+            const double eb = static_cast<double>(is.attenuation[b]) * is.attenuation[b];
+            bandEnergySum += eb;
+            imageEnergyPerBand[b] += eb;
         }
-        bandAvg /= NUM_FREQ_BANDS;
-        double e = bandAvg * bandAvg;
+        const double e = bandEnergySum / NUM_FREQ_BANDS;
         if (is.order == 0)
             directEnergy += e;
         else
@@ -142,14 +162,14 @@ SPLResult computeSPL(
     for (const auto& rc : rayContributions) {
         double bandAvg = 0.0;
         for (int b = 0; b < NUM_FREQ_BANDS; ++b) {
-            bandAvg += rc.energy[b];
-            rayEnergyPerBand[b] += static_cast<double>(rc.energy[b]) * rc.energy[b];
+            double e = static_cast<double>(std::max(0.0f, rc.energy[b]));
+            bandAvg += e;
+            rayEnergyPerBand[b] += e;
         }
         bandAvg /= NUM_FREQ_BANDS;
-        rayEnergy += bandAvg * bandAvg;
+        rayEnergy += bandAvg;
     }
-    const double rayScale = (numRaysEmitted > 0) ? (4.0 * M_PI) / numRaysEmitted : 1.0;
-    rayEnergy *= rayScale;
+    (void)numRaysEmitted;
 
     reflectedEnergy += rayEnergy;
 
@@ -161,9 +181,8 @@ SPLResult computeSPL(
 
     std::array<double, NUM_FREQ_BANDS> totalEnergyPerBand;
     for (int b = 0; b < NUM_FREQ_BANDS; ++b)
-        totalEnergyPerBand[b] = (imageEnergyPerBand[b] + rayEnergyPerBand[b] * rayScale) * volSq;
+        totalEnergyPerBand[b] = (imageEnergyPerBand[b] + rayEnergyPerBand[b]) * volSq;
 
-    // Convert to dB (reference: energy of 1.0 at 1m from a unit source)
     constexpr double REF_ENERGY = 1e-12;
     result.directSPL    = (directEnergy > REF_ENERGY)
         ? static_cast<float>(10.0 * std::log10(directEnergy / REF_ENERGY)) : 0.0f;

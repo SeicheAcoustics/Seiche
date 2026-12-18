@@ -140,6 +140,8 @@ set(HEADERS
     src/rendering/RayPicking.h
     src/rendering/MeshSimplifier.h
     src/rendering/TextureManager.h
+    src/acoustics/AirAbsorption.h
+    src/acoustics/BinauralHead.h
     src/acoustics/Bvh.h
     src/acoustics/ImageSourceMethod.h
     src/acoustics/RayTracer.h

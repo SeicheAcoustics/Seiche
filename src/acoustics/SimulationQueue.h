@@ -24,7 +24,14 @@ public:
         QString progressMessage;
         QString outputDir;
         QString errorMessage;
+        qint64 startedAtMs = 0;
+        qint64 finishedAtMs = 0;
+        qint64 initialEstimateMs = -1;
+        qint64 estimatedRemainingMs = -1;
     };
+
+    static qint64 estimateDurationMs(const SimulationWorker::Params& params);
+    static QString formatApproxHoursMinutes(qint64 durationMs, bool approximate = true);
 
     explicit SimulationQueue(QObject* parent = nullptr);
     ~SimulationQueue() override;
@@ -61,6 +68,14 @@ private:
     QThread* workerThread_ = nullptr;
     SimulationWorker* currentWorker_ = nullptr;
     int currentJobId_ = -1;
+
+    int workBaselinePct_ = -1;
+    qint64 workBaselineMs_ = 0;
+    int lastTickPct_ = 0;
+    qint64 lastTickMs_ = 0;
+    double smoothedWorkTotalMs_ = -1.0;
+
+    qint64 computeLiveRemainingMsLocked(const JobInfo& job, qint64 nowMs) const;
 };
 
 } // namespace prs

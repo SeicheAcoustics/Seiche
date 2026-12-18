@@ -20,6 +20,9 @@ public:
 signals:
     void openResults(const QString& outputDir);
 
+protected:
+    void timerEvent(QTimerEvent* event) override;
+
 private slots:
     void refreshList();
 
@@ -28,8 +31,10 @@ private:
     QListWidget* jobList_ = nullptr;
     QProgressBar* progressBar_ = nullptr;
     QLabel* statusLabel_ = nullptr;
+    QLabel* timerLabel_ = nullptr;
     QPushButton* cancelBtn_ = nullptr;
     QPushButton* cancelAllBtn_ = nullptr;
+    int refreshTimerId_ = 0;
 };
 
 } // namespace prs

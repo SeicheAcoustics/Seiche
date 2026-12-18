@@ -121,6 +121,70 @@ private slots:
         QCOMPARE(totalTris, 12);
     }
 
+    void testObjMaterialNamesAndSurfaceSplit() {
+        // A flat 2x1 strip: left square "wall", right square "door" (coplanar, shared edge).
+        QTemporaryFile tmp;
+        tmp.setFileTemplate(QDir::tempPath() + "/testXXXXXX.obj");
+        QVERIFY(tmp.open());
+        tmp.write("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 2 0 0\nv 2 1 0\n"
+                  "f 1 2 3 4\n"
+                  "usemtl mat_door oak\n"
+                  "f 2 5 6 3\n");
+        tmp.close();
+
+        MeshData mesh;
+        QVERIFY(mesh.load(tmp.fileName()));
+        QCOMPARE(mesh.triangleCount(), 4);
+        const auto& names = mesh.triangleMaterialNames();
+        QCOMPARE(static_cast<int>(names.size()), 4);
+        QCOMPARE(names[0], std::string());
+        QCOMPARE(names[1], std::string());
+        QCOMPARE(names[2], std::string("mat_door oak"));
+        QCOMPARE(names[3], std::string("mat_door oak"));
+
+        auto surfaces = SurfaceGrouper::groupTrianglesIntoSurfaces(
+            mesh, SurfaceGrouper::computeFeatureEdges(mesh, 10.0f));
+        QCOMPARE(static_cast<int>(surfaces.size()), 2);
+    }
+
+    void testObjNonManifoldTJunctionSplitsMaterials() {
+        // Three triangles sharing edge (0,0,0)-(1,0,0) with three distinct materials (T-junction).
+        QTemporaryFile tmp;
+        tmp.setFileTemplate(QDir::tempPath() + "/testXXXXXX.obj");
+        QVERIFY(tmp.open());
+        tmp.write("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 -1 0\nv 0 0 1\n"
+                  "usemtl mat_floor\nf 1 2 3\n"
+                  "usemtl mat_wall\nf 1 4 2\n"
+                  "usemtl mat_baffle\nf 1 2 5\n");
+        tmp.close();
+
+        MeshData mesh;
+        QVERIFY(mesh.load(tmp.fileName()));
+        QCOMPARE(mesh.triangleCount(), 3);
+        const auto& names = mesh.triangleMaterialNames();
+        const auto surfaces = SurfaceGrouper::groupTrianglesIntoSurfaces(
+            mesh, SurfaceGrouper::computeFeatureEdges(mesh, 10.0f));
+        QCOMPARE(static_cast<int>(surfaces.size()), 3);
+        for (const auto& s : surfaces) {
+            QCOMPARE(static_cast<int>(s.size()), 1);
+            const std::string& firstMat = names[*s.begin()];
+            for (int ti : s)
+                QCOMPARE(names[ti], firstMat);
+        }
+    }
+
+    void testStlHasNoMaterialNames() {
+        QTemporaryFile tmp;
+        tmp.setFileTemplate(QDir::tempPath() + "/testXXXXXX.stl");
+        QVERIFY(tmp.open());
+        tmp.write(createBoxSTL());
+        tmp.close();
+
+        MeshData mesh;
+        QVERIFY(mesh.loadSTL(tmp.fileName()));
+        QVERIFY(mesh.triangleMaterialNames().empty());
+    }
+
     void testIsClosedBox() {
         QTemporaryFile tmp;
         tmp.setAutoRemove(true);

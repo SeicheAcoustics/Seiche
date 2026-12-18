@@ -71,6 +71,7 @@ public:
                 float tMin, float tMax) const;
 
     bool empty() const { return nodes_.empty(); }
+    const std::vector<Wall>* walls() const { return walls_; }
 
 private:
     static constexpr int MAX_LEAF_SIZE = 4;
@@ -81,7 +82,8 @@ private:
     void buildRecursive(int nodeIdx, int start, int end);
     static AABB triangleBounds(const Triangle& tri);
     bool intersectAABB(const Vec3f& origin, const Vec3f& invDir,
-                       const AABB& box, float tMin, float tMax) const;
+                       const AABB& box, float tMin, float tMax,
+                       float* tEntry = nullptr) const;
 
     std::vector<BvhNode> nodes_;
     std::vector<int> primIndices_;

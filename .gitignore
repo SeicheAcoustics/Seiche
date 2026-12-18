@@ -6,3 +6,8 @@ test_files.zip
 *_out.txt
 *_output.txt
 CLAUDE.md
+rooms/
+validation/data/
+validation/generated/
+validation/.venv/
+__pycache__/

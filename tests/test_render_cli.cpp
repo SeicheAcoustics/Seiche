@@ -6,7 +6,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -240,6 +242,77 @@ class TestRenderCli : public QObject {
         QVERIFY(csvContents.startsWith("source,listener"));
     }
 
+    void testInvalidReceiverMeshSimplificationAndSeed() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString projectDir = tempDir.path();
+        writeSquarePlaneObj(QDir(projectDir).filePath("model.obj"));
+        writeFixtureAudio(QDir(projectDir).filePath("source.wav"));
+        QVERIFY(ProjectFile::save(QDir(projectDir).filePath("fixture.room"), makeProject()));
+
+        const QList<QStringList> invalidArguments = {
+            {"--receiver", "cardioid"},
+            {"--mesh-simplification", "sometimes"},
+            {"--seed", "-3"},
+        };
+        for (const QStringList& extra : invalidArguments) {
+            QProcess proc;
+            proc.setProgram(cliPath_);
+            proc.setArguments(QStringList{"--project", QDir(projectDir).filePath("fixture.room")} + extra);
+            proc.start();
+            QVERIFY(proc.waitForFinished(10000));
+            QVERIFY2(proc.exitCode() != 0, qPrintable(extra.join(' ')));
+            QVERIFY(proc.readAllStandardError().contains(extra.first().toUtf8()));
+        }
+    }
+
+    void testCliRendersWithOmniReceiverAndSeed() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString projectDir = tempDir.path();
+        writeSquarePlaneObj(QDir(projectDir).filePath("model.obj"));
+        writeFixtureAudio(QDir(projectDir).filePath("source.wav"));
+        QVERIFY(ProjectFile::save(QDir(projectDir).filePath("fixture.room"), makeProject()));
+
+        QProcess proc;
+        proc.setProgram(cliPath_);
+        proc.setArguments({"--project", QDir(projectDir).filePath("fixture.room"), "--output",
+                           QDir(projectDir).filePath("out"), "--max-order", "1", "--n-rays", "64",
+                           "--receiver", "omni", "--mesh-simplification", "off", "--seed", "1"});
+        proc.start();
+        QVERIFY(proc.waitForFinished(120000));
+        QCOMPARE(proc.exitCode(), 0);
+        QVERIFY(QDir(QDir(projectDir).filePath("out")).exists("Listener_from_Source.wav"));
+    }
+
+    void testListSurfacesReportsObjMaterials() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString objPath = QDir(tempDir.path()).filePath("strip.obj");
+        QVERIFY(writeTextFile(objPath, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 2 0 0\nv 2 1 0\n"
+                                       "usemtl wall\nf 1 2 3 4\nusemtl door\nf 2 5 6 3\n"));
+        QProcess proc;
+        proc.setProgram(cliPath_);
+        proc.setArguments({"--list-surfaces", objPath});
+        proc.start();
+        QVERIFY(proc.waitForFinished(10000));
+        QCOMPARE(proc.exitCode(), 0);
+
+        const QJsonDocument doc = QJsonDocument::fromJson(proc.readAllStandardOutput());
+        QVERIFY(doc.isArray());
+        const QJsonArray surfaces = doc.array();
+        QCOMPARE(surfaces.size(), 2);
+        QStringList materials;
+        for (const auto& value : surfaces) {
+            const QJsonObject surface = value.toObject();
+            materials << surface["materialName"].toString();
+            QCOMPARE(surface["triangleCount"].toInt(), 2);
+            QVERIFY(std::abs(surface["area"].toDouble() - 1.0) < 1e-4); // vertex welding snaps to a grid
+        }
+        materials.sort();
+        QCOMPARE(materials, QStringList({"door", "wall"}));
+    }
+
     void testVersionFlag() {
         QProcess proc;
         proc.setProgram(cliPath_);
@@ -344,6 +417,35 @@ class TestRenderCli : public QObject {
             if (!lines.at(i).trimmed().isEmpty())
                 ++dataRows;
         QCOMPARE(dataRows, 1);
+    }
+
+    void testTemperatureAndHumidityFlags() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString projectDir = tempDir.path();
+        writeSquarePlaneObj(QDir(projectDir).filePath("model.obj"));
+        writeFixtureAudio(QDir(projectDir).filePath("source.wav"));
+        QVERIFY(ProjectFile::save(QDir(projectDir).filePath("fixture.room"), makeProject()));
+
+        QProcess okProc;
+        okProc.setProgram(cliPath_);
+        okProc.setArguments({"--project", QDir(projectDir).filePath("fixture.room"),
+                             "--output", QDir(projectDir).filePath("out"),
+                             "--max-order", "1", "--n-rays", "64",
+                             "--temperature", "20.9", "--humidity", "37.5"});
+        okProc.start();
+        QVERIFY(okProc.waitForFinished(120000));
+        QCOMPARE(okProc.exitCode(), 0);
+
+        for (const QStringList& bad : QList<QStringList>{{"--temperature", "95"}, {"--humidity", "120"}}) {
+            QProcess badProc;
+            badProc.setProgram(cliPath_);
+            badProc.setArguments(QStringList{"--project", QDir(projectDir).filePath("fixture.room")} + bad);
+            badProc.start();
+            QVERIFY(badProc.waitForFinished(10000));
+            QVERIFY(badProc.exitCode() != 0);
+            QVERIFY(badProc.readAllStandardError().contains(bad.first().toUtf8()));
+        }
     }
 
   private:

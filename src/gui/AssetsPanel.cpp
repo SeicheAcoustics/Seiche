@@ -162,17 +162,23 @@ void AssetsPanel::setupUI() {
 }
 
 void AssetsPanel::addStlSurfaces(const QString& stlName, const QVector<SurfaceInfo>& surfaces) {
+    surfaceTree_->setUpdatesEnabled(false);
     clearSurfaces();
     QSignalBlocker block(surfaceTree_);
     modelItem_ = new QTreeWidgetItem(surfaceTree_, {stlName});
     modelItem_->setFlags(Qt::ItemIsEnabled | Qt::ItemIsDropEnabled);
+    QList<QTreeWidgetItem*> items;
+    items.reserve(surfaces.size());
     for (const auto& si : surfaces) {
-        auto* leaf = new QTreeWidgetItem(modelItem_, {si.name});
+        auto* leaf = new QTreeWidgetItem(QStringList{si.name});
         leaf->setData(0, Qt::UserRole, si.index);
         leaf->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+        items.append(leaf);
     }
+    modelItem_->addChildren(items);
     modelItem_->setExpanded(true);
     applyFilter();
+    surfaceTree_->setUpdatesEnabled(true);
 }
 
 QTreeWidgetItem* AssetsPanel::addGroup(QTreeWidgetItem* parent, const QString& name) {
@@ -191,13 +197,26 @@ QJsonArray AssetsPanel::surfaceTree() const {
 
 void AssetsPanel::restoreSurfaceTree(const QJsonArray& tree) {
     if (!modelItem_) return;
+    if (tree.isEmpty()) {
+        bool hasGroups = false;
+        for (int i = 0; i < modelItem_->childCount(); ++i) {
+            if (!isSurface(modelItem_->child(i))) {
+                hasGroups = true;
+                break;
+            }
+        }
+        if (!hasGroups)
+            return;
+    }
+
+    surfaceTree_->setUpdatesEnabled(false);
     QSignalBlocker block(surfaceTree_);
 
     // Detach every surface leaf and drop the old groups; groups are rebuilt from `tree`.
     std::map<int, QTreeWidgetItem*> leaves;
     std::function<void(QTreeWidgetItem*)> detach = [&](QTreeWidgetItem* item) {
-        while (item->childCount() > 0) {
-            QTreeWidgetItem* child = item->takeChild(0);
+        const auto children = item->takeChildren();
+        for (QTreeWidgetItem* child : children) {
             if (isSurface(child)) {
                 leaves[child->data(0, Qt::UserRole).toInt()] = child;
             } else {
@@ -228,6 +247,7 @@ void AssetsPanel::restoreSurfaceTree(const QJsonArray& tree) {
 
     surfaceTree_->expandAll();
     applyFilter();
+    surfaceTree_->setUpdatesEnabled(true);
 }
 
 void AssetsPanel::showSurfaceMenu(const QPoint& pos) {

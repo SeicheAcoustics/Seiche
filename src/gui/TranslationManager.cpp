@@ -95,7 +95,7 @@ const QHash<QString, QString>& chineseDictionary() {
         {"Undo", "撤销"}, {"Redo", "重做"}, {"Copy Point", "复制点"},
         {"Cut Point", "剪切点"}, {"Paste Point", "粘贴点"}, {"Delete Point", "删除点"},
         {"Clear All Points", "清除所有点"}, {"Toggle Transparency", "切换透明显示"},
-        {"Move View", "移动视图"}, {"Reset Camera", "重置相机"}, {"Zoom Toward Cursor", "朝光标缩放"}, {"Mouse Wheel", "鼠标滚轮"},
+        {"Move View", "移动视图"}, {"Reset Camera", "重置相机"}, {"Zoom Toward Cursor", "朝光标缩放"}, {"Mouse Wheel", "鼠标滚轮"}, {"Zoom In / Out", "放大 / 缩小"},
         {"Render Options", "仿真选项"}, {"Select listeners to render:", "选择需要仿真的接收点："},
         {"Select All", "全选"}, {"Deselect All", "全不选"}, {"Cancel", "取消"},
         {"Simulation Method", "仿真方法"}, {"Method:", "方法："},
@@ -158,7 +158,8 @@ QString TranslationManager::translate(const QString& source) const {
         {"Sound loaded: ", "已加载声音："}, {"Texture loaded: ", "已加载纹理："},
         {"Playing: ", "正在播放："}, {"Failed to load 3D model: ", "三维模型加载失败："},
         {"Failed to load project: ", "项目加载失败："}, {"Simulation queued: ", "仿真已加入队列："},
-        {"Simulation complete: ", "仿真完成："}
+        {"Simulation complete: ", "仿真完成："}, {"Elapsed: ", "已用时间："},
+        {"Est. queue: ", "预计队列用时："}
     };
     for (const auto& pair : prefixes) {
         if (result.startsWith(pair.first)) {

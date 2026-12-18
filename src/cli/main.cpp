@@ -2,11 +2,16 @@
 #include "acoustics/RenderPipeline.h"
 #include "acoustics/SimulationWorker.h"
 #include "core/ProjectFile.h"
+#include "rendering/MeshData.h"
+#include "rendering/SurfaceGrouper.h"
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTextStream>
 
 #include <vector>
@@ -43,6 +48,46 @@ bool parseMethod(const QString& value, prs::RenderMethod* out) {
     return false;
 }
 
+bool parseReceiverModel(const QString& value, prs::ReceiverModel* out) {
+    const QString normalized = value.trimmed().toLower();
+    if (normalized == "binaural") {
+        *out = prs::ReceiverModel::Binaural;
+        return true;
+    }
+    if (normalized == "omni") {
+        *out = prs::ReceiverModel::Omni;
+        return true;
+    }
+    return false;
+}
+
+// One JSON entry per surface, in the index order that .room surfaceMaterials uses,
+// so tools can build a project's materials from the mesh's OBJ material names.
+QJsonArray describeSurfaces(const prs::MeshData& mesh) {
+    const auto featureEdges = prs::SurfaceGrouper::computeFeatureEdges(mesh);
+    const auto surfaces = prs::SurfaceGrouper::groupTrianglesIntoSurfaces(mesh, featureEdges);
+    const auto& triangles = mesh.triangles();
+    const auto& materialNames = mesh.triangleMaterialNames();
+
+    QJsonArray out;
+    for (int index = 0; index < static_cast<int>(surfaces.size()); ++index) {
+        double area = 0.0;
+        for (int t : surfaces[index]) {
+            const auto& tri = triangles[t];
+            area += 0.5 * static_cast<double>((tri.v1 - tri.v0).cross(tri.v2 - tri.v0).norm());
+        }
+        const int firstTriangle = *surfaces[index].begin();
+        QJsonObject entry;
+        entry["index"] = index;
+        entry["materialName"] = materialNames.empty()
+            ? QString() : QString::fromStdString(materialNames[firstTriangle]);
+        entry["triangleCount"] = static_cast<int>(surfaces[index].size());
+        entry["area"] = area;
+        out.append(entry);
+    }
+    return out;
+}
+
 void printError(const QString& message) {
     QTextStream err(stderr);
     err << message << '\n';
@@ -68,9 +113,17 @@ int main(int argc, char* argv[]) {
     QCommandLineOption nRaysOpt("n-rays", "Number of rays.", "count");
     QCommandLineOption scatteringOpt("scattering", "Scattering coefficient.", "value");
     QCommandLineOption airAbsorptionOpt("air-absorption", "Air absorption on or off.", "state");
+    QCommandLineOption temperatureOpt("temperature", "Air temperature in Celsius (default 20.0).", "celsius");
+    QCommandLineOption humidityOpt("humidity", "Relative humidity in percent (default 50.0).", "percent");
     QCommandLineOption dgPolyOpt("dg-poly-order", "DG polynomial order.", "order");
     QCommandLineOption dgFreqOpt("dg-max-frequency", "DG maximum frequency.", "hz");
     QCommandLineOption sampleRateOpt("sample-rate", "Override sample rate.", "hz");
+    QCommandLineOption receiverOpt("receiver", "Receiver model: binaural (default) or omni.", "model");
+    QCommandLineOption meshSimplificationOpt("mesh-simplification",
+        "Decimate meshes above 500 triangles: on (default) or off.", "state");
+    QCommandLineOption seedOpt("seed", "Seed for reproducible ray tracing.", "n");
+    QCommandLineOption listSurfacesOpt("list-surfaces",
+        "Print the mesh's surfaces (index, OBJ material, triangle count, area) as JSON and exit.", "mesh");
 
     parser.addOption(projectOpt);
     parser.addOption(outputOpt);
@@ -79,11 +132,27 @@ int main(int argc, char* argv[]) {
     parser.addOption(nRaysOpt);
     parser.addOption(scatteringOpt);
     parser.addOption(airAbsorptionOpt);
+    parser.addOption(temperatureOpt);
+    parser.addOption(humidityOpt);
     parser.addOption(dgPolyOpt);
     parser.addOption(dgFreqOpt);
     parser.addOption(sampleRateOpt);
+    parser.addOption(receiverOpt);
+    parser.addOption(meshSimplificationOpt);
+    parser.addOption(seedOpt);
+    parser.addOption(listSurfacesOpt);
 
     parser.process(app);
+
+    if (parser.isSet(listSurfacesOpt)) {
+        prs::MeshData mesh;
+        if (!mesh.load(parser.value(listSurfacesOpt))) {
+            printError(QString("Failed to load mesh: %1").arg(parser.value(listSurfacesOpt)));
+            return 1;
+        }
+        QTextStream(stdout) << QJsonDocument(describeSurfaces(mesh)).toJson(QJsonDocument::Indented);
+        return 0;
+    }
 
     if (!parser.isSet(projectOpt)) {
         printError("Missing required --project <file.room> argument.");
@@ -112,12 +181,48 @@ int main(int argc, char* argv[]) {
         printError("Invalid --air-absorption value. Use on or off.");
         return 1;
     }
+    if (parser.isSet(temperatureOpt)) {
+        bool ok = false;
+        options.temperatureC = parser.value(temperatureOpt).toFloat(&ok);
+        if (!ok || options.temperatureC < -40.0f || options.temperatureC > 60.0f) {
+            printError("Invalid --temperature value. Use Celsius in [-40, 60].");
+            return 1;
+        }
+    }
+    if (parser.isSet(humidityOpt)) {
+        bool ok = false;
+        options.humidityPercent = parser.value(humidityOpt).toFloat(&ok);
+        if (!ok || options.humidityPercent < 1.0f || options.humidityPercent > 100.0f) {
+            printError("Invalid --humidity value. Use percentage in [1, 100].");
+            return 1;
+        }
+    }
     if (parser.isSet(dgPolyOpt))
         options.dgPolyOrder = parser.value(dgPolyOpt).toInt();
     if (parser.isSet(dgFreqOpt))
         options.dgMaxFrequency = parser.value(dgFreqOpt).toFloat();
-    if (parser.isSet(sampleRateOpt))
+    if (parser.isSet(sampleRateOpt)) {
         options.sampleRate = parser.value(sampleRateOpt).toInt();
+        options.sampleRateOverridden = true;
+    }
+    if (parser.isSet(receiverOpt) && !parseReceiverModel(parser.value(receiverOpt), &options.receiverModel)) {
+        printError("Invalid --receiver value. Use binaural or omni.");
+        return 1;
+    }
+    if (parser.isSet(meshSimplificationOpt)
+        && !parseOnOff(parser.value(meshSimplificationOpt), &options.simplifyDenseMeshes)) {
+        printError("Invalid --mesh-simplification value. Use on or off.");
+        return 1;
+    }
+    if (parser.isSet(seedOpt)) {
+        bool parsed = false;
+        const uint seed = parser.value(seedOpt).toUInt(&parsed);
+        if (!parsed) {
+            printError("Invalid --seed value. Use a non-negative integer.");
+            return 1;
+        }
+        options.rayTracerSeed = seed;
+    }
 
     const QString outputDir =
         parser.isSet(outputOpt) ? QFileInfo(parser.value(outputOpt)).absoluteFilePath() : QString();

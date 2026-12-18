@@ -29,7 +29,7 @@ By default, surfaces are non-transparent, which makes point placement difficult.
 ## Camera & Navigation
 
 - **Orbit**: hold left-click and drag the mouse.
-- **Zoom**: use the scroll-wheel. Zooming moves toward the surface under the cursor.
+- **Zoom**: use the scroll-wheel. Zooming moves toward the surface under the cursor. Hold **J** to zoom in and **K** to zoom out toward the center of the view. Zooming in has no limit: past the orbit center, the camera keeps moving forward.
 - **Move**: **W A S D** or the arrow keys smoothly move the camera forward, left, back and right. Hold several keys to move diagonally.
 - **Reset**: press **R** or go to View -> "Reset Camera" to frame the whole model again.
 

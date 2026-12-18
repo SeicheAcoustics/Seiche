@@ -39,6 +39,7 @@ bool MeshData::loadSTL(const QString& filepath) {
     if (static_cast<size_t>(data.size()) < expectedSize) return false;
 
     triangles_.clear();
+    triangleMaterialNames_.clear();
     triangles_.reserve(numTriangles);
 
     for (uint32_t i = 0; i < numTriangles; ++i) {
@@ -68,7 +69,9 @@ bool MeshData::loadOBJ(const QString& filepath) {
         return false;
 
     std::vector<Vec3f> vertices;
+    std::string currentMaterialName;
     triangles_.clear();
+    triangleMaterialNames_.clear();
 
     QTextStream in(&file);
     while (!in.atEnd()) {
@@ -81,7 +84,9 @@ bool MeshData::loadOBJ(const QString& filepath) {
         std::string token;
         iss >> token;
 
-        if (token == "v") {
+        if (token == "usemtl") {
+            std::getline(iss >> std::ws, currentMaterialName);
+        } else if (token == "v") {
             float x, y, z;
             if (iss >> x >> y >> z)
                 vertices.emplace_back(x, y, z);
@@ -119,6 +124,7 @@ bool MeshData::loadOBJ(const QString& filepath) {
                 if (len > 1e-8f)
                     tri.normal /= len;
                 triangles_.push_back(tri);
+                triangleMaterialNames_.push_back(currentMaterialName);
             }
         }
     }

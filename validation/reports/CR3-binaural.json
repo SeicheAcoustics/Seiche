@@ -1,0 +1,100 @@
+{
+  "scene": "CR3",
+  "seiche": "03353f5 + uncommitted src changes",
+  "flags": [
+    "--method",
+    "ray",
+    "--receiver",
+    "binaural",
+    "--mesh-simplification",
+    "off",
+    "--seed",
+    "1",
+    "--air-absorption",
+    "on",
+    "--temperature",
+    "22.4",
+    "--humidity",
+    "40.9"
+  ],
+  "physics_parity": {
+    "passed": true,
+    "triangles_verified": 2593,
+    "surfaces_verified": 939,
+    "materials_verified": 7,
+    "max_absorption_diff": 0.0,
+    "max_scattering_diff": 0.0,
+    "air_absorption": "on",
+    "temperature_c": 22.4,
+    "humidity_percent": 40.9
+  },
+  "hato_angles_deg": [
+    -44,
+    -30,
+    -16,
+    0,
+    16,
+    30,
+    44
+  ],
+  "summary": {
+    "default": {
+      "runtime_s": null,
+      "itd_rmse_ms": 0.055,
+      "ild_rmse_db": 1.55,
+      "iacc_early_mae": 0.132,
+      "iacc_late_mae": 0.063,
+      "coherence_late_lowfreq_mae": 0.07,
+      "coherence_late_by_band": [
+        0.948,
+        0.813,
+        0.395,
+        -0.101,
+        0.017,
+        0.001
+      ],
+      "measured_coherence_late_by_band": [
+        0.932,
+        0.69,
+        0.045,
+        -0.023,
+        0.011,
+        0.012
+      ],
+      "spectral_rms_63_16k_db": 3.44,
+      "string_bark_rms_db": 4.925,
+      "string_mrstft_db": 8.991,
+      "noise_bark_rms_db": 3.861,
+      "noise_mrstft_db": 9.413
+    },
+    "hq": {
+      "runtime_s": null,
+      "itd_rmse_ms": 0.055,
+      "ild_rmse_db": 1.58,
+      "iacc_early_mae": 0.131,
+      "iacc_late_mae": 0.065,
+      "coherence_late_lowfreq_mae": 0.071,
+      "coherence_late_by_band": [
+        0.947,
+        0.817,
+        0.405,
+        -0.101,
+        0.014,
+        0.001
+      ],
+      "measured_coherence_late_by_band": [
+        0.932,
+        0.69,
+        0.045,
+        -0.023,
+        0.011,
+        0.012
+      ],
+      "spectral_rms_63_16k_db": 3.45,
+      "string_bark_rms_db": 4.671,
+      "string_mrstft_db": 8.98,
+      "noise_bark_rms_db": 3.867,
+      "noise_mrstft_db": 9.506
+    }
+  }
+}

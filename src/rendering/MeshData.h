@@ -2,6 +2,7 @@
 
 #include "core/Types.h"
 #include <QString>
+#include <string>
 #include <vector>
 
 namespace prs {
@@ -15,6 +16,8 @@ public:
     bool loadOBJ(const QString& filepath);
 
     const std::vector<Triangle>& triangles() const { return triangles_; }
+    // OBJ `usemtl` name of each triangle ("" before any usemtl); empty for STL meshes.
+    const std::vector<std::string>& triangleMaterialNames() const { return triangleMaterialNames_; }
     int triangleCount() const { return static_cast<int>(triangles_.size()); }
     QString filePath() const { return filePath_; }
 
@@ -35,6 +38,7 @@ private:
     void weldVertices();
 
     std::vector<Triangle> triangles_;
+    std::vector<std::string> triangleMaterialNames_;
     Vec3f center_ = Vec3f::Zero();
     Vec3f min_    = Vec3f::Zero();
     Vec3f max_    = Vec3f::Zero();
