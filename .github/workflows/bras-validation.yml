@@ -51,6 +51,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
         with:
+          python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: validation/uv.lock
 

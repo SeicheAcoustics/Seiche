@@ -43,7 +43,10 @@ def band_signals(impulse_response: np.ndarray, sample_rate: int, num_fractions: 
     signal = pf.Signal(impulse_response, sample_rate)
     bands = pf.dsp.filter.fractional_octave_bands(signal, num_fractions, frequency_range=frequency_range,
                                                   order=FILTER_ORDER)
-    nominal = pf.constants.fractional_octave_frequencies_nominal(num_fractions, frequency_range)
+    if hasattr(pf, "constants"):
+        nominal = pf.constants.fractional_octave_frequencies_nominal(num_fractions, frequency_range)
+    else:
+        nominal, _ = pf.dsp.filter.fractional_octave_frequencies(num_fractions, frequency_range)
     return pf.Signal(bands.time.reshape(len(nominal), -1), sample_rate), np.asarray(nominal)
 
 

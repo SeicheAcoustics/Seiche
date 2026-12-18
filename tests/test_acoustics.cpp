@@ -296,6 +296,7 @@ private slots:
         params.maxOrder = 2;
         params.nRays = 8000;
         params.airAbsorption = true;
+        params.rayTracerSeed = 42u;
         params.outputDir = QDir(tempDir.path()).filePath("out");
         params.scene.addSoundSource(Vec3f(1.0f, 3.0f, 1.5f), wavPath.toStdString(), 1.0f, "Src");
         params.scene.addListener(Vec3f(2.0f, 3.0f, 1.5f), "Near"); // 1.0 m away
@@ -311,10 +312,14 @@ private slots:
         QVERIFY(nearWav.load(QDir(params.outputDir).filePath("Near_from_Src.wav")));
         QVERIFY(farWav.load(QDir(params.outputDir).filePath("Far_from_Src.wav")));
 
-        auto rms = [](const std::vector<float>& s) {
+        // Compare over a common length: each pair's WAV duration tracks its own longest random ray
+        // bounce, so dividing by each file's individual length dilutes whichever tail ran longer.
+        const size_t commonLen = std::max<size_t>(
+            1, std::max(nearWav.samples().size(), farWav.samples().size()));
+        auto rms = [commonLen](const std::vector<float>& s) {
             double sum = 0.0;
             for (float v : s) sum += double(v) * v;
-            return std::sqrt(sum / std::max<size_t>(1, s.size()));
+            return std::sqrt(sum / commonLen);
         };
         double nearRms = rms(nearWav.samples());
         double farRms  = rms(farWav.samples());

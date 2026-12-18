@@ -210,6 +210,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(seiche_core PUBLIC opengl32 glu32)
+    target_compile_definitions(seiche_core PUBLIC NOMINMAX)
 else()
     find_package(OpenGL REQUIRED)
     target_link_libraries(seiche_core PUBLIC OpenGL::GL OpenGL::GLU)
