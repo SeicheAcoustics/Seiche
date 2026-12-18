@@ -1,6 +1,9 @@
 #include <QtTest/QtTest>
 #include <QTemporaryFile>
+#include <algorithm>
+#include <cmath>
 #include "rendering/MeshData.h"
+#include "rendering/MeshSimplifier.h"
 #include "rendering/SurfaceGrouper.h"
 
 using namespace prs;
@@ -238,6 +241,80 @@ private slots:
         MeshData mesh;
         mesh.loadSTL(tmp.fileName());
         QCOMPARE(mesh.filePath(), tmp.fileName());
+    }
+
+    void testMeshSimplifierPreservesSubdividedBoxGeometry() {
+        // 22x15x9 m hall subdivided 10x10 per face (1200 tris), matching T1.12.
+        constexpr float lx = 22.0f, ly = 15.0f, lz = 9.0f;
+        constexpr int n = 10;
+        std::vector<Wall> walls;
+        std::vector<int> surfaceIds;
+
+        auto emitFace = [&](int sid, const Vec3f& o, const Vec3f& u, const Vec3f& v) {
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    float u0 = float(i) / n, u1 = float(i + 1) / n;
+                    float v0 = float(j) / n, v1 = float(j + 1) / n;
+                    Vec3f p00 = o + u * u0 + v * v0;
+                    Vec3f p10 = o + u * u1 + v * v0;
+                    Vec3f p11 = o + u * u1 + v * v1;
+                    Vec3f p01 = o + u * u0 + v * v1;
+                    auto pushTri = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c) {
+                        Wall w;
+                        w.triangle.v0 = a; w.triangle.v1 = b; w.triangle.v2 = c;
+                        w.triangle.normal = (b - a).cross(c - a).normalized();
+                        walls.push_back(w);
+                        surfaceIds.push_back(sid);
+                    };
+                    pushTri(p00, p10, p11);
+                    pushTri(p00, p11, p01);
+                }
+            }
+        };
+
+        // Inward-facing normals (same convention as tier1_analytical.py)
+        emitFace(0, {0, 0, 0},  {lx, 0, 0}, {0, ly, 0});
+        emitFace(1, {0, 0, lz}, {0, ly, 0}, {lx, 0, 0});
+        emitFace(2, {0, 0, 0},  {0, 0, lz}, {lx, 0, 0});
+        emitFace(3, {0, ly, 0}, {lx, 0, 0}, {0, 0, lz});
+        emitFace(4, {0, 0, 0},  {0, ly, 0}, {0, 0, lz});
+        emitFace(5, {lx, 0, 0}, {0, 0, lz}, {0, ly, 0});
+
+        QCOMPARE(static_cast<int>(walls.size()), 1200);
+        auto simplified = MeshSimplifier::simplify(walls, surfaceIds, 500);
+        QVERIFY2(simplified.size() <= 500 && simplified.size() >= 12,
+                 qPrintable(QString("Unexpected simplified size: %1").arg(simplified.size())));
+
+        double totalArea = 0.0;
+        double signedVol = 0.0;
+        for (const auto& w : simplified) {
+            const Vec3f pts[3] = {w.triangle.v0, w.triangle.v1, w.triangle.v2};
+            for (const Vec3f& p : pts) {
+                QVERIFY(std::isfinite(p.x()) && std::isfinite(p.y()) && std::isfinite(p.z()));
+                QVERIFY2(p.x() >= -1e-4f && p.x() <= lx + 1e-4f &&
+                         p.y() >= -1e-4f && p.y() <= ly + 1e-4f &&
+                         p.z() >= -1e-4f && p.z() <= lz + 1e-4f,
+                         qPrintable(QString("Vertex out of box: (%1,%2,%3)").arg(p.x()).arg(p.y()).arg(p.z())));
+                float planeDist = std::min({std::abs(p.x()), std::abs(lx - p.x()),
+                                            std::abs(p.y()), std::abs(ly - p.y()),
+                                            std::abs(p.z()), std::abs(lz - p.z())});
+                QVERIFY2(planeDist < 1e-4f,
+                         qPrintable(QString("Vertex drifted off wall plane by %1 m").arg(planeDist)));
+            }
+            totalArea += w.area();
+            Eigen::Vector3d a = w.triangle.v0.cast<double>();
+            Eigen::Vector3d b = w.triangle.v1.cast<double>();
+            Eigen::Vector3d c = w.triangle.v2.cast<double>();
+            signedVol += a.dot(b.cross(c)) / 6.0;
+        }
+
+        const double expectedArea = 2.0 * (lx * ly + lx * lz + ly * lz);
+        const double expectedVol = double(lx) * ly * lz;
+        QVERIFY2(std::abs(totalArea - expectedArea) < 1e-2,
+                 qPrintable(QString("Area drift: got %1 expected %2").arg(totalArea).arg(expectedArea)));
+        QVERIFY2(std::abs(std::abs(signedVol) - expectedVol) < 1e-1,
+                 qPrintable(QString("Volume drift (holes or flipped faces): got %1 expected %2")
+                                .arg(std::abs(signedVol)).arg(expectedVol)));
     }
 };
 

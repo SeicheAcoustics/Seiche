@@ -1010,10 +1010,14 @@ def gate_internal_metrics_and_simplifier(root: Path) -> GateResult:
         e = ir[start:] ** 2
         edc = np.cumsum(e[::-1])[::-1]
         edc_db = 10.0 * np.log10(np.maximum(edc / max(edc[0], 1e-30), 1e-30))
-        i10 = int(np.argmax(edc_db <= -10.0))
-        t_ax = np.arange(i10 + 1) / SAMPLE_RATE
-        slope, _ = np.polyfit(t_ax, edc_db[: i10 + 1], 1)
-        edt_iso = float(-60.0 / slope)
+        below = np.flatnonzero(edc_db <= -10.0)
+        if len(below) > 0 and int(below[0]) >= 2:
+            i10 = int(below[0])
+            t_ax = np.arange(i10 + 1) / SAMPLE_RATE
+            slope, _ = np.polyfit(t_ax, edc_db[: i10 + 1], 1)
+            edt_iso = float(-60.0 / slope) if slope < -1e-9 else float("nan")
+        else:
+            edt_iso = float("nan")
 
         internal_rt = mjson["pairs"][0]["reverberation_time"]
         results[simp] = {

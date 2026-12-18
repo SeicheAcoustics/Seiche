@@ -20,9 +20,10 @@ public:
 
     struct Vertex {
         Vec3f pos;
-        Eigen::Matrix4f quadric = Eigen::Matrix4f::Zero();
-        int surfaceId = -1;
+        Eigen::Matrix4d quadric = Eigen::Matrix4d::Zero();
+        std::vector<int> surfaceIds;
         bool boundary = false;
+        int version = 0;
     };
 
 private:
@@ -35,14 +36,19 @@ private:
     };
 
     struct EdgeCollapse {
-        int v0, v1;
-        Vec3f optimalPos;
-        float cost = 0.0f;
+        int v0 = -1, v1 = -1;
+        int ver0 = 0, ver1 = 0;
+        Vec3f optimalPos = Vec3f::Zero();
+        double cost = 0.0;
 
-        bool operator>(const EdgeCollapse& o) const { return cost > o.cost; }
+        bool operator>(const EdgeCollapse& o) const {
+            if (cost != o.cost) return cost > o.cost;
+            if (v0 != o.v0) return v0 > o.v0;
+            return v1 > o.v1;
+        }
     };
 
-    static Eigen::Matrix4f computePlaneQuadric(const Vec3f& v0, const Vec3f& v1, const Vec3f& v2);
+    static Eigen::Matrix4d computePlaneQuadric(const Vec3f& v0, const Vec3f& v1, const Vec3f& v2);
 };
 
 } // namespace prs
