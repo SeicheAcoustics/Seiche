@@ -173,7 +173,8 @@ SPLResult computeSPL(
 
     reflectedEnergy += rayEnergy;
 
-    double volSq = static_cast<double>(sourceVolumeLinear) * sourceVolumeLinear;
+    const float safeVol = std::max(0.0f, sourceVolumeLinear);
+    double volSq = static_cast<double>(safeVol) * safeVol;
     directEnergy *= volSq;
     reflectedEnergy *= volSq;
 

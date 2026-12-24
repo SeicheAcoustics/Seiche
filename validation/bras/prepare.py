@@ -37,7 +37,7 @@ from scenes import (
     dodecahedron_sofa,
     find_one,
     generated_scene_dir,
-    scene_folder,
+    geometry_skp,
 )
 
 SAMPLE_RATE_HZ = 44100
@@ -227,7 +227,7 @@ def prepare(scene_id: str) -> None:
     out_dir = generated_scene_dir(scene_id)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    skp_path = scene_folder(scene_id) / "Geometry" / f"{scene_id}.skp"
+    skp_path = geometry_skp(scene_id)
     vertices, names, colors = painted_triangles(skp_path)
     geometry = geometry_checks(vertices, scene.documented_volume_m3)
     obj_path = out_dir / f"{scene_id}.obj"

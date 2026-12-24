@@ -1,11 +1,13 @@
-# Tier 2: BRAS Omnidirectional Room Acoustics Summary (CR2, CR3, CR4)
+# Tier 2: BRAS Omnidirectional Room Acoustics Summary (CR1, CR2, CR3, CR4)
 
-Generated 2026-12-18 from Seiche `03353f5 + uncommitted src changes`.
+Generated 2026-12-24 from Seiche `5e26041`.
 
 ## Primary Scorecard (`hq, fitted` and `default, fitted`)
 
 | Scene | Config | T20 (JND) | T30 (JND) | EDT (JND) | C80 (JND) | D50 (JND) | Ts (JND) | Rel. Level (dB) | Spec. RMS 63–16k (dB) | Tail Kurtosis | Tail NED | T30/T20 @1k |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
+| CR1 | default | 4.7 | 3.0 | 5.8 | 3.1 | 2.6 | 5.7 | 1.34 | 2.67 | 4.23 | 0.91 | 1.12 |
+| CR1 | hq | 4.6 | 3.0 | 6.4 | 3.0 | 2.5 | 5.7 | 1.29 | 2.69 | 3.15 | 0.99 | 1.13 |
 | CR2 | default | 1.3 | 1.1 | 1.4 | 0.9 | 1.0 | 1.3 | 0.30 | 2.98 | 3.19 | 0.99 | 1.00 |
 | CR2 | hq | 1.3 | 1.2 | 1.6 | 1.0 | 0.9 | 1.4 | 0.31 | 2.87 | 3.09 | 1.00 | 1.00 |
 | CR3 | default | 4.3 | 4.3 | 2.6 | 1.2 | 1.1 | 1.6 | 0.62 | 2.52 | 3.79 | 0.96 | 1.02 |

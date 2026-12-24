@@ -1,5 +1,8 @@
 #include <QtTest/QtTest>
 #include <QTemporaryFile>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 #include "audio/AudioFile.h"
 #include "audio/SignalProcessing.h"
 
@@ -215,6 +218,39 @@ private slots:
         const double rms = std::sqrt(sumSq / static_cast<double>(resampled.size() - 2 * margin));
         QVERIFY2(std::abs(rms - 1.0 / std::sqrt(2.0)) < 0.01,
                  qPrintable(QString("Unexpected resampled RMS: %1").arg(rms)));
+    }
+
+    void testMalformedWavReturnsFalse() {
+        QTemporaryFile tmp;
+        tmp.setAutoRemove(true);
+        tmp.setFileTemplate(QDir::tempPath() + "/badwavXXXXXX.wav");
+        QVERIFY(tmp.open());
+
+        // Truncated fmt chunk (only 4 bytes of fmt payload) + data chunk
+        QByteArray data;
+        data.append("RIFF", 4);
+        const uint32_t fileSize = 40;
+        data.append(reinterpret_cast<const char*>(&fileSize), 4);
+        data.append("WAVE", 4);
+        data.append("fmt ", 4);
+        const uint32_t fmtSize = 16;
+        data.append(reinterpret_cast<const char*>(&fmtSize), 4);
+        data.append(QByteArray(24, '\0')); // bogus zero sr/channels/bitsPerSample
+        tmp.write(data);
+        tmp.close();
+
+        AudioFile af;
+        QVERIFY(!af.load(tmp.fileName()));
+        QVERIFY(!af.save(tmp.fileName(), 0));
+    }
+
+    void testNormalizeSanitizesNonFinite() {
+        std::vector<float> sig = {0.0f, std::numeric_limits<float>::quiet_NaN(),
+                                  std::numeric_limits<float>::infinity(), 0.5f, -1.0f};
+        SignalProcessing::normalize(sig, 0.9f);
+        for (float s : sig)
+            QVERIFY(std::isfinite(s));
+        QVERIFY(std::abs(sig[4] - (-0.9f)) < 1e-5f);
     }
 };
 

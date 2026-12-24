@@ -137,7 +137,10 @@ void LibraryPanel::createSoundTab(QWidget* tab) {
     layout->addWidget(hintLabel);
 
     QSettings s("Seiche", "Seiche");
-    QString savedDir = s.value("soundDirectory", "sounds/sources").toString();
+    QString defaultSoundDir = QCoreApplication::applicationDirPath() + "/sounds/sources";
+    if (!QDir(defaultSoundDir).exists())
+        defaultSoundDir = "sounds/sources";
+    QString savedDir = s.value("soundDirectory", defaultSoundDir).toString();
     if (QDir(savedDir).exists())
         scanSoundDirectory(savedDir);
 }

@@ -118,8 +118,10 @@ std::vector<float> combineComplementaryBands(
 
 void normalize(std::vector<float>& signal, float headroom) {
     float maxAbs = 0.0f;
-    for (float s : signal)
+    for (float& s : signal) {
+        if (!std::isfinite(s)) s = 0.0f;
         maxAbs = std::max(maxAbs, std::abs(s));
+    }
 
     if (maxAbs > 0.0f) {
         float scale = headroom / maxAbs;

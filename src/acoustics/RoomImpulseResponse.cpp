@@ -367,6 +367,8 @@ std::array<std::vector<float>, NUM_FREQ_BANDS> RoomImpulseResponse::computeMulti
     int sampleRate,
     uint32_t seed)
 {
+    if (sampleRate <= 0)
+        return {};
     float maxDelay = 0.0f;
     for (const auto& is : imageSources)
         maxDelay = std::max(maxDelay, is.delay);
@@ -410,6 +412,8 @@ std::vector<float> RoomImpulseResponse::synthesizeBroadbandOmni(
     float humidityPct,
     uint32_t seed)
 {
+    if (sampleRate <= 0)
+        return {};
     float maxDelay = 0.0f;
     for (const auto& is : imageSources)
         maxDelay = std::max(maxDelay, is.delay);
@@ -460,6 +464,8 @@ std::pair<std::vector<float>, std::vector<float>> RoomImpulseResponse::synthesiz
     float humidityPct,
     uint32_t seed)
 {
+    if (sampleRate <= 0)
+        return {};
     float maxDelay = 0.0f;
     for (const auto& is : isLeft)  maxDelay = std::max(maxDelay, is.delay);
     for (const auto& is : isRight) maxDelay = std::max(maxDelay, is.delay);

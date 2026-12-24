@@ -17,7 +17,9 @@ SimulationQueuePanel::SimulationQueuePanel(SimulationQueue* queue, QWidget* pare
     layout->setSpacing(4);
 
     auto* headerLayout = new QHBoxLayout;
-    headerLayout->addWidget(new QLabel("<b>Simulation Queue</b>"));
+    auto* titleLabel = new QLabel("Simulation Queue");
+    titleLabel->setStyleSheet("font-weight: bold;");
+    headerLayout->addWidget(titleLabel);
     headerLayout->addStretch();
 
     cancelBtn_ = new QPushButton("Cancel Current");

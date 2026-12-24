@@ -315,11 +315,16 @@ std::vector<RayContribution> RayTracer::trace(
     #pragma omp parallel
     {
         std::vector<RayContribution> localContribs;
+        bool cancelled = false;
 
         #pragma omp for schedule(dynamic, 64)
         for (int r = 0; r < numRays; ++r) {
-            if ((r & 63) == 0 && isCancelled && isCancelled())
+            if (cancelled)
                 continue;
+            if ((r & 63) == 0 && isCancelled && isCancelled()) {
+                cancelled = true;
+                continue;
+            }
             traceOneRay(r, localContribs);
         }
 
@@ -455,11 +460,16 @@ std::pair<std::vector<RayContribution>, std::vector<RayContribution>> RayTracer:
     {
         std::vector<RayContribution> localLeft;
         std::vector<RayContribution> localRight;
+        bool cancelled = false;
 
         #pragma omp for schedule(dynamic, 64)
         for (int r = 0; r < numRays; ++r) {
-            if ((r & 63) == 0 && isCancelled && isCancelled())
+            if (cancelled)
                 continue;
+            if ((r & 63) == 0 && isCancelled && isCancelled()) {
+                cancelled = true;
+                continue;
+            }
             traceOneRay(r, localLeft, localRight);
         }
 

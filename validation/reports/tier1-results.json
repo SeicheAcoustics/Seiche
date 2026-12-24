@@ -1,6 +1,6 @@
 {
-  "seiche": "03353f5 + uncommitted src changes",
-  "elapsed_s": 8.78,
+  "seiche": "5e26041 + uncommitted src changes",
+  "elapsed_s": 8.42,
   "passed_count": 14,
   "total_count": 14,
   "gates": [
@@ -322,8 +322,8 @@
           "internal_T20_s": 1.584
         },
         "on": {
-          "internal_EDT_s": 1.244,
-          "iso3382_EDT_s": 1.242,
+          "internal_EDT_s": 1.402,
+          "iso3382_EDT_s": 1.401,
           "internal_T20_s": 1.584
         },
         "edt_rel_err": 0.001,

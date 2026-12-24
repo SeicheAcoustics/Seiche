@@ -12,7 +12,7 @@ namespace {
 QString csvEscape(const QString& value) {
     QString out = value;
     out.replace('"', "\"\"");
-    if (out.contains(',') || out.contains('"') || out.contains('\n'))
+    if (out.contains(',') || out.contains('"') || out.contains('\n') || out.contains('\r'))
         return '"' + out + '"';
     return out;
 }
@@ -41,7 +41,7 @@ bool saveStereoWav(const QString& path, int sampleRate, const std::vector<float>
 
 QJsonObject buildMetricsSummary(const QJsonArray& pairs, int sampleRate) {
     QJsonObject summary;
-    summary["version"] = "1.0.0";
+    summary["version"] = SEICHE_VERSION;
     summary["sample_rate"] = sampleRate;
     summary["pair_count"] = pairs.size();
     return summary;
@@ -51,8 +51,8 @@ bool saveJsonObject(const QString& path, const QJsonObject& obj) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return false;
-    file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
-    return true;
+    const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    return file.write(bytes) == bytes.size();
 }
 
 bool saveMetricsCsv(const QString& path, const QJsonArray& pairs) {

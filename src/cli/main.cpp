@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QTextStream>
 
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -171,12 +172,30 @@ int main(int argc, char* argv[]) {
         printError("Invalid --method value. Use ray, dg2d, or dg3d.");
         return 1;
     }
-    if (parser.isSet(maxOrderOpt))
-        options.maxOrder = parser.value(maxOrderOpt).toInt();
-    if (parser.isSet(nRaysOpt))
-        options.nRays = parser.value(nRaysOpt).toInt();
-    if (parser.isSet(scatteringOpt))
-        options.scattering = parser.value(scatteringOpt).toFloat();
+    if (parser.isSet(maxOrderOpt)) {
+        bool ok = false;
+        options.maxOrder = parser.value(maxOrderOpt).toInt(&ok);
+        if (!ok || options.maxOrder < 0) {
+            printError("Invalid --max-order value. Use a non-negative integer.");
+            return 1;
+        }
+    }
+    if (parser.isSet(nRaysOpt)) {
+        bool ok = false;
+        options.nRays = parser.value(nRaysOpt).toInt(&ok);
+        if (!ok || options.nRays < 0) {
+            printError("Invalid --n-rays value. Use a non-negative integer.");
+            return 1;
+        }
+    }
+    if (parser.isSet(scatteringOpt)) {
+        bool ok = false;
+        options.scattering = parser.value(scatteringOpt).toFloat(&ok);
+        if (!ok || !std::isfinite(options.scattering) || options.scattering < 0.0f || options.scattering > 1.0f) {
+            printError("Invalid --scattering value. Use a number in [0, 1].");
+            return 1;
+        }
+    }
     if (parser.isSet(airAbsorptionOpt) && !parseOnOff(parser.value(airAbsorptionOpt), &options.airAbsorption)) {
         printError("Invalid --air-absorption value. Use on or off.");
         return 1;
@@ -184,7 +203,7 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(temperatureOpt)) {
         bool ok = false;
         options.temperatureC = parser.value(temperatureOpt).toFloat(&ok);
-        if (!ok || options.temperatureC < -40.0f || options.temperatureC > 60.0f) {
+        if (!ok || !std::isfinite(options.temperatureC) || options.temperatureC < -40.0f || options.temperatureC > 60.0f) {
             printError("Invalid --temperature value. Use Celsius in [-40, 60].");
             return 1;
         }
@@ -192,17 +211,34 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(humidityOpt)) {
         bool ok = false;
         options.humidityPercent = parser.value(humidityOpt).toFloat(&ok);
-        if (!ok || options.humidityPercent < 1.0f || options.humidityPercent > 100.0f) {
+        if (!ok || !std::isfinite(options.humidityPercent) || options.humidityPercent < 1.0f || options.humidityPercent > 100.0f) {
             printError("Invalid --humidity value. Use percentage in [1, 100].");
             return 1;
         }
     }
-    if (parser.isSet(dgPolyOpt))
-        options.dgPolyOrder = parser.value(dgPolyOpt).toInt();
-    if (parser.isSet(dgFreqOpt))
-        options.dgMaxFrequency = parser.value(dgFreqOpt).toFloat();
+    if (parser.isSet(dgPolyOpt)) {
+        bool ok = false;
+        options.dgPolyOrder = parser.value(dgPolyOpt).toInt(&ok);
+        if (!ok || options.dgPolyOrder < 1 || options.dgPolyOrder > 6) {
+            printError("Invalid --dg-poly-order value. Use an integer in [1, 6].");
+            return 1;
+        }
+    }
+    if (parser.isSet(dgFreqOpt)) {
+        bool ok = false;
+        options.dgMaxFrequency = parser.value(dgFreqOpt).toFloat(&ok);
+        if (!ok || !std::isfinite(options.dgMaxFrequency) || options.dgMaxFrequency <= 0.0f) {
+            printError("Invalid --dg-max-frequency value. Use a positive number in Hz.");
+            return 1;
+        }
+    }
     if (parser.isSet(sampleRateOpt)) {
-        options.sampleRate = parser.value(sampleRateOpt).toInt();
+        bool ok = false;
+        options.sampleRate = parser.value(sampleRateOpt).toInt(&ok);
+        if (!ok || options.sampleRate <= 0) {
+            printError("Invalid --sample-rate value. Use a positive integer in Hz.");
+            return 1;
+        }
         options.sampleRateOverridden = true;
     }
     if (parser.isSet(receiverOpt) && !parseReceiverModel(parser.value(receiverOpt), &options.receiverModel)) {

@@ -4,7 +4,9 @@
 #include <QFileInfo>
 #include <QDataStream>
 #include <QTextStream>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -32,18 +34,20 @@ bool MeshData::loadSTL(const QString& filepath) {
     // Skip 80-byte header
     ptr += 80;
 
-    uint32_t numTriangles = *reinterpret_cast<const uint32_t*>(ptr);
+    uint32_t numTriangles = 0;
+    std::memcpy(&numTriangles, ptr, sizeof(numTriangles));
     ptr += 4;
 
-    size_t expectedSize = 84 + numTriangles * 50;
+    if (numTriangles == 0) return false;
+    size_t expectedSize = 84 + static_cast<size_t>(numTriangles) * 50;
     if (static_cast<size_t>(data.size()) < expectedSize) return false;
 
-    triangles_.clear();
-    triangleMaterialNames_.clear();
-    triangles_.reserve(numTriangles);
+    std::vector<Triangle> parsed;
+    parsed.reserve(numTriangles);
 
     for (uint32_t i = 0; i < numTriangles; ++i) {
-        const float* fp = reinterpret_cast<const float*>(ptr);
+        float fp[12];
+        std::memcpy(fp, ptr, sizeof(fp));
 
         Triangle tri;
         tri.normal = Vec3f(fp[0], fp[1], fp[2]);
@@ -51,12 +55,35 @@ bool MeshData::loadSTL(const QString& filepath) {
         tri.v1     = Vec3f(fp[6], fp[7], fp[8]);
         tri.v2     = Vec3f(fp[9], fp[10], fp[11]);
 
-        triangles_.push_back(tri);
+        if (!tri.v0.allFinite() || !tri.v1.allFinite() || !tri.v2.allFinite())
+            return false;
+
+        if (!tri.normal.allFinite() || tri.normal.squaredNorm() < 1e-12f) {
+            Vec3f e1 = tri.v1 - tri.v0;
+            Vec3f e2 = tri.v2 - tri.v0;
+            Vec3f computed = e1.cross(e2);
+            float len = computed.norm();
+            tri.normal = (len > 1e-12f) ? (computed / len) : Vec3f(0.0f, 0.0f, 1.0f);
+        }
+
+        parsed.push_back(tri);
 
         // 12 floats (48 bytes) + 2-byte attribute
         ptr += 50;
     }
 
+    // Check bounding box size before committing
+    Vec3f lo = parsed[0].v0, hi = parsed[0].v0;
+    for (const auto& tri : parsed) {
+        for (const Vec3f* v : {&tri.v0, &tri.v1, &tri.v2}) {
+            lo = lo.cwiseMin(*v);
+            hi = hi.cwiseMax(*v);
+        }
+    }
+    if ((hi - lo).norm() <= 1e-6f) return false;
+
+    triangles_ = std::move(parsed);
+    triangleMaterialNames_.clear();
     filePath_ = filepath;
     computeBounds();
     weldVertices();
@@ -70,8 +97,8 @@ bool MeshData::loadOBJ(const QString& filepath) {
 
     std::vector<Vec3f> vertices;
     std::string currentMaterialName;
-    triangles_.clear();
-    triangleMaterialNames_.clear();
+    std::vector<Triangle> parsed;
+    std::vector<std::string> parsedMaterials;
 
     QTextStream in(&file);
     while (!in.atEnd()) {
@@ -88,7 +115,7 @@ bool MeshData::loadOBJ(const QString& filepath) {
             std::getline(iss >> std::ws, currentMaterialName);
         } else if (token == "v") {
             float x, y, z;
-            if (iss >> x >> y >> z)
+            if (iss >> x >> y >> z && std::isfinite(x) && std::isfinite(y) && std::isfinite(z))
                 vertices.emplace_back(x, y, z);
         } else if (token == "f") {
             std::vector<int> faceIndices;
@@ -123,15 +150,28 @@ bool MeshData::loadOBJ(const QString& filepath) {
                 float len = tri.normal.norm();
                 if (len > 1e-8f)
                     tri.normal /= len;
-                triangles_.push_back(tri);
-                triangleMaterialNames_.push_back(currentMaterialName);
+                else
+                    tri.normal = Vec3f(0.0f, 0.0f, 1.0f);
+                parsed.push_back(tri);
+                parsedMaterials.push_back(currentMaterialName);
             }
         }
     }
 
-    if (triangles_.empty())
+    if (parsed.empty())
         return false;
 
+    Vec3f lo = parsed[0].v0, hi = parsed[0].v0;
+    for (const auto& tri : parsed) {
+        for (const Vec3f* v : {&tri.v0, &tri.v1, &tri.v2}) {
+            lo = lo.cwiseMin(*v);
+            hi = hi.cwiseMax(*v);
+        }
+    }
+    if ((hi - lo).norm() <= 1e-6f) return false;
+
+    triangles_ = std::move(parsed);
+    triangleMaterialNames_ = std::move(parsedMaterials);
     filePath_ = filepath;
     computeBounds();
     weldVertices();

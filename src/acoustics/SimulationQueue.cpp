@@ -117,11 +117,21 @@ SimulationQueue::SimulationQueue(QObject* parent)
     : QObject(parent) {}
 
 SimulationQueue::~SimulationQueue() {
-    cancelAll();
+    {
+        QMutexLocker lock(&mutex_);
+        pending_.clear();
+        if (currentWorker_) {
+            currentWorker_->cancel();
+        }
+    }
     if (workerThread_) {
         workerThread_->quit();
         workerThread_->wait();
     }
+    delete currentWorker_;
+    currentWorker_ = nullptr;
+    delete workerThread_;
+    workerThread_ = nullptr;
 }
 
 int SimulationQueue::enqueue(const SimulationWorker::Params& params, const QString& description) {
@@ -321,12 +331,14 @@ void SimulationQueue::onWorkerFinished(const QString& outputDir) {
         }
     }
 
-    workerThread_->quit();
-    workerThread_->wait();
-    currentWorker_->deleteLater();
-    workerThread_->deleteLater();
-    currentWorker_ = nullptr;
-    workerThread_ = nullptr;
+    if (workerThread_) {
+        workerThread_->quit();
+        workerThread_->wait();
+        delete currentWorker_;
+        currentWorker_ = nullptr;
+        workerThread_->deleteLater();
+        workerThread_ = nullptr;
+    }
     currentJobId_ = -1;
 
     lock.unlock();
@@ -338,6 +350,7 @@ void SimulationQueue::onWorkerFinished(const QString& outputDir) {
 
 void SimulationQueue::onWorkerError(const QString& message) {
     QMutexLocker lock(&mutex_);
+    if (!workerThread_) return;
     int id = currentJobId_;
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     for (auto& j : allJobs_) {
@@ -352,9 +365,9 @@ void SimulationQueue::onWorkerError(const QString& message) {
 
     workerThread_->quit();
     workerThread_->wait();
-    currentWorker_->deleteLater();
-    workerThread_->deleteLater();
+    delete currentWorker_;
     currentWorker_ = nullptr;
+    workerThread_->deleteLater();
     workerThread_ = nullptr;
     currentJobId_ = -1;
 

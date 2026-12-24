@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <cmath>
 
 namespace prs::RenderPipeline {
 
@@ -96,6 +97,16 @@ bool buildSimulationParams(const QString& projectPath, const ProjectData& projec
     if (!mesh.load(meshPath)) {
         if (error)
             *error = QString("failed to load room mesh: %1").arg(meshPath);
+        return false;
+    }
+    if (mesh.triangles().empty()) {
+        if (error)
+            *error = QString("room mesh contains no triangles: %1").arg(meshPath);
+        return false;
+    }
+    if (project.scaleFactor <= 0.0f || !std::isfinite(project.scaleFactor)) {
+        if (error)
+            *error = QString("invalid project scale factor: %1").arg(project.scaleFactor);
         return false;
     }
 

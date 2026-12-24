@@ -96,6 +96,57 @@ private slots:
         QVERIFY(loaded->placedPoints.empty());
         QVERIFY(loaded->surfaceColors.empty());
     }
+
+    void testRejectsNonObjectJsonAndClampsValues() {
+        QTemporaryFile arrTmp;
+        arrTmp.setAutoRemove(true);
+        arrTmp.setFileTemplate(QDir::tempPath() + "/arrXXXXXX.room");
+        QVERIFY(arrTmp.open());
+        arrTmp.write("[1, 2, 3]");
+        QString arrPath = arrTmp.fileName();
+        arrTmp.close();
+        QVERIFY(!ProjectFile::load(arrPath).has_value());
+
+        QTemporaryFile clampTmp;
+        clampTmp.setAutoRemove(true);
+        clampTmp.setFileTemplate(QDir::tempPath() + "/clampXXXXXX.room");
+        QVERIFY(clampTmp.open());
+        clampTmp.write(R"({
+            "scaleFactor": -5.0,
+            "sampleRate": 0,
+            "surfaceMaterials": [
+                {
+                    "name": "Weird",
+                    "scattering": 2.5,
+                    "absorption": {"125": -0.3, "250": 1.8},
+                    "color": [-10, 300, 128]
+                },
+                "not-an-object"
+            ],
+            "placedPoints": [
+                {"surfacePoint": {"x": 1, "y": 2, "z": 3}, "normal": {"x": 0, "y": 0, "z": 0}, "volume": -2.0}
+            ]
+        })");
+        QString clampPath = clampTmp.fileName();
+        clampTmp.close();
+
+        auto loaded = ProjectFile::load(clampPath);
+        QVERIFY(loaded.has_value());
+        QCOMPARE(loaded->scaleFactor, 1.0f);
+        QCOMPARE(loaded->sampleRate, DEFAULT_SAMPLE_RATE);
+        QCOMPARE(loaded->surfaceMaterials.size(), size_t(2));
+        QVERIFY(loaded->surfaceMaterials[0].has_value());
+        QCOMPARE(loaded->surfaceMaterials[0]->scattering, 1.0f);
+        QCOMPARE(loaded->surfaceMaterials[0]->absorption[0], 0.0f);
+        QCOMPARE(loaded->surfaceMaterials[0]->absorption[1], 1.0f);
+        QCOMPARE(loaded->surfaceMaterials[0]->color[0], 0);
+        QCOMPARE(loaded->surfaceMaterials[0]->color[1], 255);
+        QVERIFY(!loaded->surfaceMaterials[1].has_value());
+        QCOMPARE(loaded->placedPoints.size(), size_t(1));
+        QVERIFY(loaded->placedPoints[0].normal.norm() > 0.99f);
+        QCOMPARE(loaded->placedPoints[0].volume, 1.0f);
+        QCOMPARE(loaded->placedPoints[0].pointType, std::string(POINT_TYPE_NONE));
+    }
 };
 
 QTEST_MAIN(TestProjectFile)

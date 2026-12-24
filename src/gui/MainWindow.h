@@ -41,8 +41,8 @@ private slots:
     // File menu
     void onNewProject();
     void onOpenProject();
-    void onSaveProject();
-    void onSaveProjectAs();
+    bool onSaveProject();
+    bool onSaveProjectAs();
     void onExit();
 
     // Bottom toolbar
@@ -71,10 +71,12 @@ private:
     void connectSignals();
     void updateTitle();
     bool openProjectFile(const QString& path);
+    bool confirmDiscardChanges(const QString& message);
+    void markProjectDirty();
     void togglePlacement(const char* pointType);
     void populateAssetsFromRenderer(const QString& filepath);
     void updateMaterialPreview(int surfaceIndex);
-    void saveProjectToFile(const QString& filepath);
+    bool saveProjectToFile(const QString& filepath, bool silent = false);
     void addRecentProject(const QString& filepath);
     void updateRecentProjectsMenu();
     QString defaultProjectDir() const;

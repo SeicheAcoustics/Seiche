@@ -10,9 +10,11 @@ on:
         type: choice
         options:
           - all
+          - CR1
           - CR2
           - CR3
           - CR4
+          - arni
   schedule:
     # Weekly full 3-tier BRAS benchmark (Mondays at 06:00 UTC)
     - cron: "0 6 * * 1"
@@ -55,29 +57,35 @@ jobs:
           enable-cache: true
           cache-dependency-glob: validation/uv.lock
 
-      - name: Cache BRAS dataset
+      - name: Cache validation datasets (BRAS + Aalto Arni)
         uses: actions/cache@v4
         with:
           path: validation/data
-          key: bras-dataset-v1-${{ inputs.scene || 'all' }}
+          key: validation-datasets-v2-${{ inputs.scene || 'all' }}
           restore-keys: |
-            bras-dataset-v1-all
-            bras-dataset-v1-
+            validation-datasets-v2-all
+            validation-datasets-v2-
 
-      - name: Fetch and prepare BRAS scene(s)
+      - name: Fetch and prepare scene(s)
         env:
           SCENE: ${{ inputs.scene || 'all' }}
           QT_QPA_PLATFORM: offscreen
         run: |
           if [ "$SCENE" = "all" ]; then
-            SCENES="CR2 CR3 CR4"
+            SCENES="CR1 CR2 CR3 CR4"
+            python3 validation/bras/fetch.py --scenes $SCENES
+            for s in $SCENES; do
+              uv run --project validation --frozen python -I validation/bras/prepare.py --scene "$s"
+            done
+            python3 validation/arni/fetch.py
+            uv run --project validation --frozen python -I validation/arni/prepare.py
+          elif [ "$SCENE" = "arni" ]; then
+            python3 validation/arni/fetch.py
+            uv run --project validation --frozen python -I validation/arni/prepare.py
           else
-            SCENES="$SCENE"
+            python3 validation/bras/fetch.py --scenes "$SCENE"
+            uv run --project validation --frozen python -I validation/bras/prepare.py --scene "$SCENE"
           fi
-          python3 validation/bras/fetch.py --scenes $SCENES
-          for s in $SCENES; do
-            uv run --project validation --frozen python -I validation/bras/prepare.py --scene "$s"
-          done
 
       - name: Run validation benchmarks
         env:
@@ -87,6 +95,8 @@ jobs:
         run: |
           if [ "$SCENE" = "all" ]; then
             uv run --project validation --frozen python -I validation/run_all.py --rerun
+          elif [ "$SCENE" = "arni" ]; then
+            uv run --project validation --frozen python -I validation/arni_compare.py --rerun
           else
             uv run --project validation --frozen python -I validation/tier1_analytical.py
             uv run --project validation --frozen python -I validation/compare.py --scene "$SCENE" --rerun
@@ -100,6 +110,8 @@ jobs:
         run: |
           if [ "$SCENE" = "all" ] && [ -f validation/reports/VALIDATION_SUMMARY.md ]; then
             cat validation/reports/VALIDATION_SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SCENE" = "arni" ] && [ -f validation/reports/arni.md ]; then
+            cat validation/reports/arni.md >> "$GITHUB_STEP_SUMMARY"
           else
             if [ -f validation/reports/tier1-analytical.md ]; then
               sed '/^## Detailed Diagnostics$/,$d' validation/reports/tier1-analytical.md >> "$GITHUB_STEP_SUMMARY"

@@ -1,7 +1,7 @@
 # Tier 3 Binaural & Auralization Validation: BRAS CR3 chamber music hall (Konzerthaus Berlin)
 
-Generated 2026-12-18 from Seiche `03353f5 + uncommitted src changes`.
-Measured data: BRAS - Benchmark for Room Acoustical Simulation (Aspöck, Brinkmann, Ackermann, Weinzierl, Vorländer, 2020), DOI 10.14279/depositonce-6726.3, CC BY-SA 4.0 (`CR3_BRIRs.sofa`, FABIAN dummy head at MP6 across 7 head yaw angles `[-44, -30, -16, 0, 16, 30, 44]°` × 5 Genelec 8020c sources `LS3..LS7`).
+Generated 2026-12-24 from Seiche `5e26041`.
+Measured data: BRAS - Benchmark for Room Acoustical Simulation (Aspöck, Brinkmann, Ackermann, Weinzierl, Vorländer, 2020), DOI 10.14279/depositonce-6726.3, CC BY-SA 4.0 (`CR3_BRIRs.sofa`, FABIAN dummy head across 7 head yaw angles `[-44, -30, -16, 0, 16, 30, 44]°` × 5 sources `['LS3', 'LS4', 'LS5', 'LS6', 'LS7']`).
 Physics parity verified: `--method ray --receiver binaural --mesh-simplification off --seed 1 --air-absorption on --temperature 22.4 --humidity 40.9`, 2593 triangles / 939 surfaces / 7 materials matched 100%.
 
 > Note: BRAS BRIRs use directional Genelec 8020c studio monitors aimed at MP6, whereas Seiche models omnidirectional point sources; direct-sound ITD, head-yaw ILD slope, and diffuse late interaural coherence (`IACC_late`, `γ₀(f)`) directly reflect head & room physics.
@@ -21,7 +21,7 @@ Physics parity verified: `--method ray --receiver binaural --mesh-simplification
 | Seiche default | +0.95 | +0.81 | +0.40 | -0.10 | +0.02 | +0.00 |
 | Seiche hq | +0.95 | +0.82 | +0.41 | -0.10 | +0.01 | +0.00 |
 
-## Direct-Sound ITD Sweep on Central Loudspeaker `LS7` (ms)
+## Direct-Sound ITD Sweep on `LS7` (ms)
 
 | Source | -44° | -30° | -16° | +0° | +16° | +30° | +44° |
 |---|---|---|---|---|---|---|---|

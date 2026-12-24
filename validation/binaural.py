@@ -55,9 +55,14 @@ from scenes import (  # noqa: E402
 SAMPLE_RATE = 44100
 HATO_ANGLES_DEG = (-44, -30, -16, 0, 16, 30, 44)
 #: Base yaw in Seiche coordinates (0 deg = +X, 90 deg = +Y) corresponding to HATO = 0 deg in BRAS.
-#: Verified from SOFA EmitterPosition - ListenerPosition of central loudspeaker LS7:
-#: CR2 faces -Y (-90 deg); CR3 & CR4 face -X (180 deg).
-BASE_YAW_DEG = {"CR2": -90.0, "CR3": 180.0, "CR4": 180.0}
+#: For CR2-CR4, HATO = 0 deg faces central loudspeaker LS7 (CR2: -90 deg, CR3/CR4: 180 deg).
+#: For CR1, BRAS rotates FABIAN to face each source directly (LS1: 313.0 deg, LS2: 259.2 deg).
+BASE_YAW_DEG: dict[str, float | dict[str, float]] = {
+    "CR1": {"LS1": 313.0, "LS2": 259.2},
+    "CR2": -90.0,
+    "CR3": 180.0,
+    "CR4": 180.0,
+}
 
 COMMON_FLAGS = ["--method", "ray", "--receiver", "binaural", "--mesh-simplification", "off",
                 "--seed", "1", "--air-absorption", "on"]
@@ -112,6 +117,13 @@ def read_measured_brirs(scene_id: str) -> dict:
     return {"brirs": brirs, "fs": fs, "listener_pos": listener_pos, "sources": sources}
 
 
+def _listener_name(scene_id: str, sname: str | None, hato: int) -> str:
+    tag = f"HATO{hato:+d}".replace("+", "p").replace("-", "m")
+    if isinstance(BASE_YAW_DEG[scene_id], dict) and sname is not None:
+        return f"MP6_{sname}_{tag}"
+    return f"MP6_{tag}"
+
+
 def prepare_binaural_room_file(scene_id: str, meta: dict) -> Path:
     """Build <scene>_binaural_fitted.room sharing <scene>_fitted.room's surfaceMaterials."""
     scene_dir = generated_scene_dir(scene_id)
@@ -133,19 +145,34 @@ def prepare_binaural_room_file(scene_id: str, meta: dict) -> Path:
 
     base_yaw = BASE_YAW_DEG[scene_id]
     lpos = meta["listener_pos"]
-    for hato in HATO_ANGLES_DEG:
-        lname = f"MP6_HATO{hato:+d}".replace("+", "p").replace("-", "m")
-        points.append({
-            "surfacePoint": dict(zip("xyz", lpos, strict=True)),
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
-            "distance": 0.0,
-            "color": [0.2, 0.55, 1.0],
-            "pointType": "listener",
-            "name": lname,
-            "volume": 1.0,
-            "audioFile": "",
-            "orientationYaw": float(base_yaw + hato),
-        })
+    if isinstance(base_yaw, dict):
+        for sname in meta["sources"]:
+            syaw = base_yaw[sname]
+            for hato in HATO_ANGLES_DEG:
+                points.append({
+                    "surfacePoint": dict(zip("xyz", lpos, strict=True)),
+                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                    "distance": 0.0,
+                    "color": [0.2, 0.55, 1.0],
+                    "pointType": "listener",
+                    "name": _listener_name(scene_id, sname, hato),
+                    "volume": 1.0,
+                    "audioFile": "",
+                    "orientationYaw": float(syaw + hato),
+                })
+    else:
+        for hato in HATO_ANGLES_DEG:
+            points.append({
+                "surfacePoint": dict(zip("xyz", lpos, strict=True)),
+                "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                "distance": 0.0,
+                "color": [0.2, 0.55, 1.0],
+                "pointType": "listener",
+                "name": _listener_name(scene_id, None, hato),
+                "volume": 1.0,
+                "audioFile": "",
+                "orientationYaw": float(base_yaw + hato),
+            })
 
     binaural_room = dict(fitted_room)
     binaural_room["placedPoints"] = points
@@ -169,12 +196,12 @@ def render_binaural(scene_id: str, room_path: Path, config: str, rerun: bool) ->
     return out_dir, time.perf_counter() - started, parity
 
 
-def read_simulated_brirs(run_dir: Path, sources: list[str]) -> tuple[dict, int]:
+def read_simulated_brirs(scene_id: str, run_dir: Path, sources: list[str]) -> tuple[dict, int]:
     out = {}
     fs_out = SAMPLE_RATE
     for sname in sources:
         for hato in HATO_ANGLES_DEG:
-            lname = f"MP6_HATO{hato:+d}".replace("+", "p").replace("-", "m")
+            lname = _listener_name(scene_id, sname, hato)
             data, fs = sf.read(run_dir / f"{lname}_from_{sname}.wav", always_2d=True)
             out[(sname, hato)] = data
             fs_out = fs
@@ -375,14 +402,20 @@ def multi_res_stft_distance_db(sim_st: np.ndarray, ref_st: np.ndarray, fs: int) 
     return float(np.mean(errs)) if errs else float("nan")
 
 
-def evaluate_auralizations(scene_id: str, sim_brirs: dict, sim_fs: int, config: str) -> dict:
+def evaluate_auralizations(scene_id: str, sim_brirs: dict, meas_brirs: dict, sim_fs: int, config: str) -> dict:
     """Convolve HATO=0 simulated BRIRs with BRAS anechoic StringQuartet & NoisePulses and score vs measured WAVs."""
     anechoic_dir = find_one("4 Additional data/Audio/AnechoicAudio")
     ref_dir = find_one("4 Additional data/Audio/Auralization")
     out_dir = generated_scene_dir(scene_id) / "auralizations"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. String Quartet (4 channels -> LS3, LS4, LS5, LS6 at HATO 0)
+    avail_sources = sorted({s for s, _ in sim_brirs})
+    primary_src = "LS7" if "LS7" in avail_sources else avail_sources[-1]
+    quartet_sources = ("LS3", "LS4", "LS5", "LS6") if all(
+        f"LS{k}" in avail_sources for k in (3, 4, 5, 6)
+    ) else tuple(avail_sources[i % len(avail_sources)] for i in range(4))
+
+    # 1. String Quartet (4 channels -> quartet_sources at HATO 0)
     sq, sq_fs = sf.read(anechoic_dir / "StringQuartet_4channel.wav", always_2d=True)
     target_len_sq = 13 * sq_fs
     if len(sq) < target_len_sq:
@@ -390,13 +423,17 @@ def evaluate_auralizations(scene_id: str, sim_brirs: dict, sim_fs: int, config: 
     else:
         sq = sq[:target_len_sq]
 
-    y_sq = np.zeros((target_len_sq, 2), dtype=np.float64)
-    for ch_idx, sname in enumerate(("LS3", "LS4", "LS5", "LS6")):
-        h = sim_brirs[(sname, 0)]
-        y_sq[:, 0] += signal.fftconvolve(sq[:, ch_idx], h[:, 0])[:target_len_sq]
-        y_sq[:, 1] += signal.fftconvolve(sq[:, ch_idx], h[:, 1])[:target_len_sq]
+    def render_quartet(brirs: dict) -> np.ndarray:
+        y = np.zeros((target_len_sq, 2), dtype=np.float64)
+        for ch_idx, sname in enumerate(quartet_sources):
+            h = brirs[(sname, 0)]
+            y[:, 0] += signal.fftconvolve(sq[:, ch_idx], h[:, 0])[:target_len_sq]
+            y[:, 1] += signal.fftconvolve(sq[:, ch_idx], h[:, 1])[:target_len_sq]
+        return y
 
-    ref_sq, _ = sf.read(ref_dir / f"string_{scene_id}.wav", always_2d=True)
+    y_sq = render_quartet(sim_brirs)
+    ref_sq_path = ref_dir / f"string_{scene_id}.wav"
+    ref_sq = sf.read(ref_sq_path, always_2d=True)[0] if ref_sq_path.exists() else render_quartet(meas_brirs)
     # Peak-normalize saved listening WAV cleanly to 0.90 while keeping relative stereo balance
     pk_sq = max(float(np.max(np.abs(y_sq))), 1e-12)
     sf.write(out_dir / f"string_{scene_id}_{config}.wav", (0.90 / pk_sq) * y_sq, sq_fs, subtype="FLOAT")
@@ -406,8 +443,11 @@ def evaluate_auralizations(scene_id: str, sim_brirs: dict, sim_fs: int, config: 
     bark_rms_sq = float(np.sqrt(np.mean((bark_sim_sq - bark_ref_sq) ** 2)))
     stft_err_sq = multi_res_stft_distance_db(y_sq, ref_sq, sq_fs)
 
-    # 2. Noise Pulses (first channel -> LS7 at HATO 0, matching renderAuralizations.m `x(:,1)`)
-    np_sig, np_fs = sf.read(anechoic_dir / f"NoisePulses{scene_id}_1channel.wav", always_2d=True)
+    # 2. Noise Pulses (first channel -> primary_src at HATO 0, matching renderAuralizations.m `x(:,1)`)
+    np_path = anechoic_dir / f"NoisePulses{scene_id}_1channel.wav"
+    if not np_path.exists():
+        np_path = anechoic_dir / "NoisePulsesCR2_1channel.wav"
+    np_sig, np_fs = sf.read(np_path, always_2d=True)
     np_sig = np_sig[:, :1]
     target_len_np = 5 * np_fs
     if len(np_sig) < target_len_np:
@@ -415,12 +455,16 @@ def evaluate_auralizations(scene_id: str, sim_brirs: dict, sim_fs: int, config: 
     else:
         np_sig = np_sig[:target_len_np]
 
-    h7 = sim_brirs[("LS7", 0)]
-    y_np = np.column_stack([
-        signal.fftconvolve(np_sig[:, 0], h7[:, 0])[:target_len_np],
-        signal.fftconvolve(np_sig[:, 0], h7[:, 1])[:target_len_np],
-    ])
-    ref_np, _ = sf.read(ref_dir / f"noise_{scene_id}.wav", always_2d=True)
+    def render_noise(brirs: dict) -> np.ndarray:
+        hp = brirs[(primary_src, 0)]
+        return np.column_stack([
+            signal.fftconvolve(np_sig[:, 0], hp[:, 0])[:target_len_np],
+            signal.fftconvolve(np_sig[:, 0], hp[:, 1])[:target_len_np],
+        ])
+
+    y_np = render_noise(sim_brirs)
+    ref_np_path = ref_dir / f"noise_{scene_id}.wav"
+    ref_np = sf.read(ref_np_path, always_2d=True)[0] if ref_np_path.exists() else render_noise(meas_brirs)
     pk_np = max(float(np.max(np.abs(y_np))), 1e-12)
     sf.write(out_dir / f"noise_{scene_id}_{config}.wav", (0.90 / pk_np) * y_np, np_fs, subtype="FLOAT")
 
@@ -445,28 +489,30 @@ def plot_binaural(scene_id: str, meas_stats: dict, sim_by_cfg: dict, path: Path)
     fig, axes = plt.subplots(2, 2, figsize=(12, 7.6), layout="constrained")
     colors = {"default": "#257de0", "hq": "#f47230"}
     bands = np.array(OCTAVE_BANDS_HZ)
+    avail_sources = sorted({s for s, _ in meas_stats})
+    primary_src = "LS7" if "LS7" in avail_sources else avail_sources[-1]
 
-    # Panel 1: ITD vs HATO yaw for central source LS7
+    # Panel 1: ITD vs HATO yaw for primary source
     ax = axes[0, 0]
     hatos = list(HATO_ANGLES_DEG)
-    ax.plot(hatos, [meas_stats[("LS7", h)]["itd_ms"] for h in hatos], color="#191919",
+    ax.plot(hatos, [meas_stats[(primary_src, h)]["itd_ms"] for h in hatos], color="#191919",
             linewidth=2, marker="o", label="Measured (FABIAN)")
     for cfg, st in sim_by_cfg.items():
-        ax.plot(hatos, [st[("LS7", h)]["itd_ms"] for h in hatos], color=colors[cfg],
+        ax.plot(hatos, [st[(primary_src, h)]["itd_ms"] for h in hatos], color=colors[cfg],
                 linewidth=2, marker="o", label=f"Seiche {cfg}")
-    ax.set_title("Direct-sound ITD vs head yaw (LS7, ms)", loc="left", fontsize=11)
+    ax.set_title(f"Direct-sound ITD vs head yaw ({primary_src}, ms)", loc="left", fontsize=11)
     ax.set_xlabel("Head orientation HATO (°)")
     ax.grid(True, color="#e5e5e5")
 
-    # Panel 2: Early ILD at HATO = +44 deg (LS7) across octave bands
+    # Panel 2: Early ILD at HATO = +44 deg across octave bands
     ax = axes[0, 1]
-    ax.plot(bands, meas_stats[("LS7", 44)]["ild_db"], color="#191919", linewidth=2, marker="o", label="Measured")
+    ax.plot(bands, meas_stats[(primary_src, 44)]["ild_db"], color="#191919", linewidth=2, marker="o", label="Measured")
     for cfg, st in sim_by_cfg.items():
-        ax.plot(bands, st[("LS7", 44)]["ild_db"], color=colors[cfg], linewidth=2, marker="o", label=f"Seiche {cfg}")
+        ax.plot(bands, st[(primary_src, 44)]["ild_db"], color=colors[cfg], linewidth=2, marker="o", label=f"Seiche {cfg}")
     ax.set_xscale("log")
     ax.set_xticks(bands, [f"{b}" if b < 1000 else f"{b//1000}k" for b in bands])
     ax.minorticks_off()
-    ax.set_title("Early ILD at HATO +44° (LS7, dB)", loc="left", fontsize=11)
+    ax.set_title(f"Early ILD at HATO +44° ({primary_src}, dB)", loc="left", fontsize=11)
     ax.grid(True, color="#e5e5e5")
 
     # Panel 3: Mean late zero-lag interaural coherence across octave bands
@@ -499,7 +545,7 @@ def plot_binaural(scene_id: str, meas_stats: dict, sim_by_cfg: dict, path: Path)
     ax.set_xlabel("Octave band (Hz)")
     ax.grid(True, color="#e5e5e5")
 
-    fig.suptitle(f"{SCENES[scene_id].name}: binaural BRIR validation (35 source × yaw pairs)",
+    fig.suptitle(f"{SCENES[scene_id].name}: binaural BRIR validation ({len(meas_stats)} source × yaw pairs)",
                  x=0.01, ha="left", fontsize=12)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside lower center", ncol=3, frameon=False, fontsize=9)
@@ -529,10 +575,10 @@ def run_scene(scene_id: str, rerun: bool) -> dict:
     for cfg in CONFIGS:
         run_dir, secs, parity = render_binaural(scene_id, room_path, cfg, rerun)
         runtimes[cfg] = secs
-        sim_brirs, sim_fs = read_simulated_brirs(run_dir, list(meta["sources"]))
+        sim_brirs, sim_fs = read_simulated_brirs(scene_id, run_dir, list(meta["sources"]))
         sim_by_cfg[cfg] = analyse_brir_set(sim_brirs, sim_fs, meta["listener_pos"],
                                            meta["sources"], scene.temperature_c)
-        aur_by_cfg[cfg] = evaluate_auralizations(scene_id, sim_brirs, sim_fs, cfg)
+        aur_by_cfg[cfg] = evaluate_auralizations(scene_id, sim_brirs, meta["brirs"], sim_fs, cfg)
 
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     plot_binaural(scene_id, meas_stats, sim_by_cfg, REPORTS_DIR / f"{scene_id}-binaural.png")
@@ -566,12 +612,14 @@ def run_scene(scene_id: str, rerun: bool) -> dict:
             **aur_by_cfg[cfg],
         }
 
+    avail_sources = sorted(meta["sources"])
+    primary_src = "LS7" if "LS7" in avail_sources else avail_sources[-1]
     lines = [
         f"# Tier 3 Binaural & Auralization Validation: BRAS {scene.name}",
         "",
         f"Generated {datetime.date.today().isoformat()} from Seiche `{git_description()}`.",
-        f"Measured data: {BRAS_CITATION} (`{scene_id}_BRIRs.sofa`, FABIAN dummy head at MP6 across "
-        f"{len(HATO_ANGLES_DEG)} head yaw angles `{list(HATO_ANGLES_DEG)}°` × 5 Genelec 8020c sources `LS3..LS7`).",
+        f"Measured data: {BRAS_CITATION} (`{scene_id}_BRIRs.sofa`, FABIAN dummy head across "
+        f"{len(HATO_ANGLES_DEG)} head yaw angles `{list(HATO_ANGLES_DEG)}°` × {len(avail_sources)} sources `{avail_sources}`).",
         f"Physics parity verified: `{' '.join([*COMMON_FLAGS, *cli_climate_flags(scene_id)])}`, "
         f"{parity['triangles_verified']} triangles / {parity['surfaces_verified']} surfaces / "
         f"{parity['materials_verified']} materials matched 100%.",
@@ -606,14 +654,14 @@ def run_scene(scene_id: str, rerun: bool) -> dict:
 
     lines += [
         "",
-        "## Direct-Sound ITD Sweep on Central Loudspeaker `LS7` (ms)",
+        f"## Direct-Sound ITD Sweep on `{primary_src}` (ms)",
         "",
         "| Source | " + " | ".join(f"{h:+d}°" for h in HATO_ANGLES_DEG) + " |",
         "|---|" + "---|" * len(HATO_ANGLES_DEG),
-        "| Measured (FABIAN) | " + " | ".join(f"{meas_stats[('LS7', h)]['itd_ms']:+.3f}" for h in HATO_ANGLES_DEG) + " |",
+        "| Measured (FABIAN) | " + " | ".join(f"{meas_stats[(primary_src, h)]['itd_ms']:+.3f}" for h in HATO_ANGLES_DEG) + " |",
     ]
     for cfg, st in sim_by_cfg.items():
-        lines.append(f"| Seiche {cfg} | " + " | ".join(f"{st[('LS7', h)]['itd_ms']:+.3f}" for h in HATO_ANGLES_DEG) + " |")
+        lines.append(f"| Seiche {cfg} | " + " | ".join(f"{st[(primary_src, h)]['itd_ms']:+.3f}" for h in HATO_ANGLES_DEG) + " |")
 
     lines += ["", "## Figures", "", f"![Binaural validation]({scene_id}-binaural.png)", ""]
     (REPORTS_DIR / f"{scene_id}-binaural.md").write_text("\n".join(lines), encoding="utf-8")
@@ -635,8 +683,9 @@ def run_scene(scene_id: str, rerun: bool) -> dict:
 
 
 def write_tier3_summary(all_payloads: dict[str, dict]) -> None:
+    scene_list = ", ".join(sorted(all_payloads))
     lines = [
-        "# Tier 3: BRAS Binaural BRIR & Perceptual Auralization Summary (CR2, CR3, CR4)",
+        f"# Tier 3: BRAS Binaural BRIR & Perceptual Auralization Summary ({scene_list})",
         "",
         f"Generated {datetime.date.today().isoformat()} from Seiche `{git_description()}`.",
         "",

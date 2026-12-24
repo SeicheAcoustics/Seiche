@@ -167,7 +167,10 @@ def analysis_gate(scene_id: str, measured: dict, sample_rate: int) -> list[dict]
     data_dir = find_one("4 Additional data/Room acoustic parameters/data")
     rows = []
     for parameter, (tolerance, kind, from_hz) in ANALYSIS_GATE.items():
-        lines = (data_dir / f"Evaluation_{scene_id}_{parameter}.txt").read_text().split()
+        ref_path = data_dir / f"Evaluation_{scene_id}_{parameter}.txt"
+        if not ref_path.exists():
+            continue
+        lines = ref_path.read_text().split()
         published_bands = [PUBLISHED_BAND_FIX.get(float(v), float(v)) for v in lines[0].split(",")]
         published = dict(zip(published_bands, (float(v) for v in lines[1].split(",")), strict=True))
         ours = np.nanmean([p[parameter] for p in third_octave], axis=0)
@@ -296,21 +299,28 @@ def write_report(scene_id: str, manifest: dict, gate_rows: list, arrivals: list,
         "",
         "## Gates",
         "",
-        "**Analysis code vs BRAS published values** (our analysis of the measured responses, third octaves, "
-        "against the ITA-toolbox spatial means BRAS publishes):",
-        "",
-        "| Parameter | Tolerance | From | Worst band | Error | Pass | Worst below gate band |",
-        "|---|---|---|---|---|---|---|",
     ]
-    for row in gate_rows:
-        unit = "%" if row["kind"] == "relative" else ""
-        scale = 100 if row["kind"] == "relative" else 1
-        below = row["below_gate_worst_error"]
+    if gate_rows:
+        lines += [
+            "**Analysis code vs BRAS published values** (our analysis of the measured responses, third octaves, "
+            "against the ITA-toolbox spatial means BRAS publishes):",
+            "",
+            "| Parameter | Tolerance | From | Worst band | Error | Pass | Worst below gate band |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for row in gate_rows:
+            unit = "%" if row["kind"] == "relative" else ""
+            scale = 100 if row["kind"] == "relative" else 1
+            below = row["below_gate_worst_error"]
+            lines.append(
+                f"| {row['parameter']} | {row['tolerance'] * scale:g}{unit} | {row['from_hz']:g} Hz | "
+                f"{row['worst_band_hz']:g} Hz | {row['worst_error'] * scale:+.2f}{unit} | "
+                f"{'yes' if row['passed'] else '**no**'} | "
+                f"{'–' if below is None else f'{below * scale:.2f}{unit}'} |")
+    else:
         lines.append(
-            f"| {row['parameter']} | {row['tolerance'] * scale:g}{unit} | {row['from_hz']:g} Hz | "
-            f"{row['worst_band_hz']:g} Hz | {row['worst_error'] * scale:+.2f}{unit} | "
-            f"{'yes' if row['passed'] else '**no**'} | "
-            f"{'–' if below is None else f'{below * scale:.2f}{unit}'} |")
+            f"*BRAS does not publish ITA-toolbox reference parameter tables for {scene_id} "
+            "(analysis code is gated on CR2–CR4).*")
     worst_arrival = max(abs(a["simulated_minus_measured_ms"]) for a in arrivals)
     lines += [
         "",
@@ -481,8 +491,9 @@ def run_scene(scene_id: str, rerun: bool) -> dict:
 
 
 def write_tier2_summary(all_results: dict[str, dict]) -> None:
+    scene_list = ", ".join(sorted(all_results))
     lines = [
-        "# Tier 2: BRAS Omnidirectional Room Acoustics Summary (CR2, CR3, CR4)",
+        f"# Tier 2: BRAS Omnidirectional Room Acoustics Summary ({scene_list})",
         "",
         f"Generated {datetime.date.today().isoformat()} from Seiche `{git_description()}`.",
         "",

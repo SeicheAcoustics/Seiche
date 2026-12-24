@@ -8,8 +8,8 @@ AddPointCommand::AddPointCommand(Viewport3D* vp, const PlacedPoint& point)
 
 void AddPointCommand::undo() {
     auto& pts = vp_->placedPoints();
-    if (!pts.empty()) {
-        pts.pop_back();
+    if (index_ >= 0 && index_ < static_cast<int>(pts.size())) {
+        pts.erase(pts.begin() + index_);
         vp_->deselectPoint();
         vp_->notifyPlacedPointsChanged();
         vp_->update();

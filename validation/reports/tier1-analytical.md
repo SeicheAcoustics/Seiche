@@ -1,6 +1,6 @@
 # Tier 1: Analytical & Perceptual Physics Validation
 
-Generated 2026-12-18 from Seiche `03353f5 + uncommitted src changes` in 8.8 s.
+Generated 2026-12-24 from Seiche `5e26041 + uncommitted src changes` in 8.4 s.
 **Score: 14 / 14 gates passing.**
 
 | ID | Benchmark | Status | Measured | Gate |
@@ -339,8 +339,8 @@ Generated 2026-12-18 from Seiche `03353f5 + uncommitted src changes` in 8.8 s.
     "internal_T20_s": 1.584
   },
   "on": {
-    "internal_EDT_s": 1.244,
-    "iso3382_EDT_s": 1.242,
+    "internal_EDT_s": 1.402,
+    "iso3382_EDT_s": 1.401,
     "internal_T20_s": 1.584
   },
   "edt_rel_err": 0.001,

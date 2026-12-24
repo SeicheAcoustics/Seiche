@@ -125,7 +125,15 @@ AudioComparisonDialog::AudioComparisonDialog(const QString& outputDir, QWidget* 
 }
 
 AudioComparisonDialog::~AudioComparisonDialog() {
-    player_->stop();
+    if (player_) player_->stop();
+}
+
+void AudioComparisonDialog::done(int r) {
+    if (player_) player_->stop();
+    QDialog::done(r);
+    if (testAttribute(Qt::WA_DeleteOnClose)) {
+        deleteLater();
+    }
 }
 
 void AudioComparisonDialog::populateFileList(const QString& dir) {
@@ -151,18 +159,6 @@ void AudioComparisonDialog::populateFileList(const QString& dir) {
 }
 
 void AudioComparisonDialog::loadMetrics(const QString& dir) {
-    QFile file(QDir(dir).filePath("metrics.json"));
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-
-    QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-        return;
-
-    QJsonArray pairs = doc.object()["pairs"].toArray();
-    if (pairs.isEmpty())
-        return;
-
     metricsTable_->setColumnCount(11);
     metricsTable_->setHorizontalHeaderLabels({
         "Source", "Listener",
@@ -170,6 +166,33 @@ void AudioComparisonDialog::loadMetrics(const QString& dir) {
         "Direct (dB)", "Reflected (dB)", "Total (dB)",
         "Total dB(A)", "Total dB(B)", "Total dB(C)"
     });
+
+    auto showEmpty = [this](const QString& message) {
+        metricsTable_->setRowCount(1);
+        metricsTable_->setItem(0, 0, new QTableWidgetItem(message));
+        metricsTable_->setSpan(0, 0, 1, 11);
+        metricsTable_->resizeColumnsToContents();
+    };
+
+    QFile file(QDir(dir).filePath("metrics.json"));
+    if (!file.open(QIODevice::ReadOnly)) {
+        showEmpty("No metrics available");
+        return;
+    }
+
+    QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) {
+        showEmpty("No metrics available");
+        return;
+    }
+
+    QJsonArray pairs = doc.object()["pairs"].toArray();
+    if (pairs.isEmpty()) {
+        showEmpty("No metrics available");
+        return;
+    }
+
+    metricsTable_->clearSpans();
     metricsTable_->setRowCount(pairs.size());
 
     for (int row = 0; row < pairs.size(); ++row) {
@@ -182,7 +205,7 @@ void AudioComparisonDialog::loadMetrics(const QString& dir) {
         QJsonObject spl = pair["sound_pressure_level"].toObject();
 
         auto fmtVal = [](const QJsonObject& obj, const QString& key) -> QString {
-            if (!obj.contains(key)) return "—";
+            if (!obj.contains(key) || !obj[key].isDouble()) return "—";
             return QString::number(obj[key].toDouble(), 'f', 3);
         };
 

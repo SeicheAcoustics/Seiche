@@ -45,17 +45,19 @@ void Camera::zoom(float delta, float modelSize, const std::optional<Vec3f>& focu
 }
 
 void Camera::reset(float modelSize) {
+    const float safeSize = (std::isfinite(modelSize) && modelSize > 1e-4f) ? modelSize : 1.0f;
     heading_  = 35.0f;
     pitch_    = 35.0f;
-    distance_ = 2.5f * modelSize;
+    distance_ = 2.5f * safeSize;
     target_   = Vec3f::Zero();
-    minDist_  = 0.2f * modelSize;
-    maxDist_  = 5.0f * modelSize;
+    minDist_  = std::max(1e-4f, 0.2f * safeSize);
+    maxDist_  = std::max(minDist_, 5.0f * safeSize);
 }
 
 void Camera::setDistanceLimits(float minDist, float maxDist) {
-    minDist_ = minDist;
-    maxDist_ = maxDist;
+    minDist_ = std::max(1e-4f, std::isfinite(minDist) ? minDist : 1e-4f);
+    maxDist_ = std::max(minDist_, std::isfinite(maxDist) ? maxDist : minDist_);
+    distance_ = std::clamp(std::isfinite(distance_) ? distance_ : minDist_, minDist_, maxDist_);
 }
 
 Vec3f Camera::eyePosition() const {

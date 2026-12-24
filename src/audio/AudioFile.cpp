@@ -42,39 +42,47 @@ bool AudioFile::loadWav(const QString& filepath) {
     while (pos < data.size() - 8) {
         char chunkId[5] = {};
         std::memcpy(chunkId, ptr + pos, 4);
-        uint32_t chunkSize = *reinterpret_cast<const uint32_t*>(ptr + pos + 4);
+        uint32_t chunkSize = 0;
+        std::memcpy(&chunkSize, ptr + pos + 4, sizeof(chunkSize));
 
         if (std::strcmp(chunkId, "fmt ") == 0) {
-            audioFormat   = *reinterpret_cast<const int16_t*>(ptr + pos + 8);
-            numChannels   = *reinterpret_cast<const int16_t*>(ptr + pos + 10);
-            sr            = *reinterpret_cast<const int32_t*>(ptr + pos + 12);
-            bitsPerSample = *reinterpret_cast<const int16_t*>(ptr + pos + 22);
+            if (chunkSize < 16 || pos + 24 > data.size()) return false;
+            std::memcpy(&audioFormat, ptr + pos + 8, sizeof(audioFormat));
+            std::memcpy(&numChannels, ptr + pos + 10, sizeof(numChannels));
+            std::memcpy(&sr, ptr + pos + 12, sizeof(sr));
+            std::memcpy(&bitsPerSample, ptr + pos + 22, sizeof(bitsPerSample));
+            if (sr <= 0 || numChannels <= 0 || bitsPerSample <= 0) return false;
         } else if (std::strcmp(chunkId, "data") == 0) {
+            if (sr <= 0 || numChannels <= 0 || bitsPerSample <= 0) return false;
             sampleRate_ = sr;
             channels_   = numChannels;
 
             // Streamed WAVs (e.g. ffmpeg piped output) write 0xFFFFFFFF; use the bytes actually present.
             qint64 dataBytes = std::min<qint64>(chunkSize, data.size() - pos - 8);
             int bytesPerSample = bitsPerSample / 8;
-            if (bytesPerSample == 0) return false;
+            if (bytesPerSample <= 0 || dataBytes < 0) return false;
             qint64 totalSamples = dataBytes / bytesPerSample;
-            samples_.resize(totalSamples);
+            samples_.resize(static_cast<size_t>(totalSamples));
 
             const char* samplePtr = ptr + pos + 8;
 
-            if (bitsPerSample == 16) {
-                for (int i = 0; i < totalSamples; ++i) {
-                    int16_t val = *reinterpret_cast<const int16_t*>(samplePtr + i * 2);
-                    samples_[i] = val / 32768.0f;
+            if (bitsPerSample == 16 && audioFormat == 1) {
+                for (qint64 i = 0; i < totalSamples; ++i) {
+                    int16_t val = 0;
+                    std::memcpy(&val, samplePtr + i * 2, sizeof(val));
+                    samples_[static_cast<size_t>(i)] = val / 32768.0f;
                 }
             } else if (bitsPerSample == 32 && audioFormat == 1) {
-                for (int i = 0; i < totalSamples; ++i) {
-                    int32_t val = *reinterpret_cast<const int32_t*>(samplePtr + i * 4);
-                    samples_[i] = val / 2147483648.0f;
+                for (qint64 i = 0; i < totalSamples; ++i) {
+                    int32_t val = 0;
+                    std::memcpy(&val, samplePtr + i * 4, sizeof(val));
+                    samples_[static_cast<size_t>(i)] = val / 2147483648.0f;
                 }
             } else if (bitsPerSample == 32 && audioFormat == 3) {
-                for (int i = 0; i < totalSamples; ++i) {
-                    samples_[i] = *reinterpret_cast<const float*>(samplePtr + i * 4);
+                for (qint64 i = 0; i < totalSamples; ++i) {
+                    float val = 0.0f;
+                    std::memcpy(&val, samplePtr + i * 4, sizeof(val));
+                    samples_[static_cast<size_t>(i)] = val;
                 }
             } else {
                 return false;
@@ -127,10 +135,12 @@ bool AudioFile::decodeWithQt(const QString& filepath) {
 // 16-bit PCM WAV; `interleaved` holds channels * frames samples in [-1, 1].
 static bool writeWav16(const QString& filepath, int sampleRate, int16_t channels,
                        const std::vector<float>& interleaved) {
+    if (sampleRate <= 0 || channels <= 0) return false;
     QFile file(filepath);
     if (!file.open(QIODevice::WriteOnly)) return false;
 
-    const int dataSize = static_cast<int>(interleaved.size()) * 2;
+    const qint64 dataSize = static_cast<qint64>(interleaved.size()) * 2;
+    if (dataSize < 0 || dataSize > INT32_MAX - 36) return false;
 
     struct {
         char     riff[4]       = {'R','I','F','F'};
@@ -148,21 +158,25 @@ static bool writeWav16(const QString& filepath, int sampleRate, int16_t channels
         int32_t  dataSize      = 0;
     } header;
 
-    header.fileSize    = 36 + dataSize;
+    header.fileSize    = static_cast<int32_t>(36 + dataSize);
     header.numChannels = channels;
     header.sampleRate  = sampleRate;
     header.byteRate    = sampleRate * 2 * channels;
     header.blockAlign  = static_cast<int16_t>(2 * channels);
-    header.dataSize    = dataSize;
+    header.dataSize    = static_cast<int32_t>(dataSize);
 
     std::vector<int16_t> pcm(interleaved.size());
-    for (size_t i = 0; i < interleaved.size(); ++i)
-        pcm[i] = static_cast<int16_t>(std::clamp(interleaved[i], -1.0f, 1.0f) * 32767.0f);
+    for (size_t i = 0; i < interleaved.size(); ++i) {
+        const float s = std::isfinite(interleaved[i]) ? interleaved[i] : 0.0f;
+        pcm[i] = static_cast<int16_t>(std::clamp(s, -1.0f, 1.0f) * 32767.0f);
+    }
 
-    file.write(reinterpret_cast<const char*>(&header), sizeof(header));
-    file.write(reinterpret_cast<const char*>(pcm.data()), dataSize);
+    const qint64 hWritten = file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+    const qint64 dWritten = (dataSize > 0)
+        ? file.write(reinterpret_cast<const char*>(pcm.data()), dataSize)
+        : 0;
     file.close();
-    return true;
+    return hWritten == static_cast<qint64>(sizeof(header)) && dWritten == dataSize;
 }
 
 bool AudioFile::save(const QString& filepath, int sampleRate) const {

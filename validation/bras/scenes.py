@@ -53,6 +53,15 @@ class Scene:
 
 
 SCENES = {
+    "CR1": Scene(
+        "CR1 coupled rooms (laboratory & reverberation chamber, RWTH Aachen)",
+        226.0, 18.2, 47.6,
+        model_note=(
+            "Two coupled rooms (122 m³ reverberation chamber + 104 m³ damped laboratory) joined by "
+            "a door opened to 30.4° (DoorAngle3). LS1 is in the reverberation chamber and LS2, MP3, "
+            "MP4 are in the laboratory (LS1 → MP4 is non-line-of-sight)."
+        ),
+    ),
     "CR2": Scene("CR2 seminar room (RWTH Aachen)", 145.0, 19.5, 41.7),
     "CR3": Scene(
         "CR3 chamber music hall (Konzerthaus Berlin)", 2350.0, 22.4, 40.9,
@@ -80,7 +89,15 @@ def scene_folder(scene_id: str) -> Path:
     return find_one(f"1 Scene descriptions/{scene_id} *")
 
 
+def geometry_skp(scene_id: str) -> Path:
+    if scene_id == "CR1":
+        return scene_folder(scene_id) / "Geometry" / "rooms" / "CR1_DoorAngle3.skp"
+    return scene_folder(scene_id) / "Geometry" / f"{scene_id}.skp"
+
+
 def dodecahedron_sofa(scene_id: str) -> Path:
+    if scene_id == "CR1":
+        return scene_folder(scene_id) / "RIRs" / "CR1_RIRs_DoorAngle3_Dodecahedron.sofa"
     return scene_folder(scene_id) / "RIRs" / f"{scene_id}_RIRs_Dodecahedron.sofa"
 
 

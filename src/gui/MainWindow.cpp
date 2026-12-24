@@ -90,8 +90,10 @@ MainWindow::MainWindow(QWidget* parent)
     autoSaveTimer_ = new QTimer(this);
     connect(autoSaveTimer_, &QTimer::timeout, this, [this]() {
         if (projectDirty_ && !currentProjectFile_.isEmpty()) {
-            saveProjectToFile(currentProjectFile_);
-            statusBar()->showMessage("Auto-saved", 3000);
+            if (saveProjectToFile(currentProjectFile_, true))
+                statusBar()->showMessage("Auto-saved", 3000);
+            else
+                statusBar()->showMessage("Auto-save failed", 5000);
         }
     });
 
@@ -248,6 +250,8 @@ void MainWindow::setupToolbars() {
     actToolMove_->setCheckable(true);
     actToolMove_->setToolTip("Drag placed points to new positions");
     connect(actToolMove_, &QAction::toggled, [this](bool checked) {
+        if (checked && actToolMeasure_ && actToolMeasure_->isChecked())
+            actToolMeasure_->setChecked(false);
         viewport_->setMoveMode(checked);
     });
 
@@ -272,14 +276,13 @@ void MainWindow::setupToolbars() {
     });
 
     actToolDelete_ = topToolbar_->addAction(iconFromSvgResource(":/toolbar/delete.svg"), "Delete");
-    connect(actToolDelete_, &QAction::triggered, [this]() {
-        if (viewport_->activePointIndex() >= 0)
-            undoStack_->push(new RemovePointCommand(viewport_, viewport_->activePointIndex()));
-    });
+    connect(actToolDelete_, &QAction::triggered, actDelete_, &QAction::trigger);
 
     actToolMeasure_ = topToolbar_->addAction(iconFromSvgResource(":/toolbar/measure.svg"), "Measure");
     actToolMeasure_->setCheckable(true);
     connect(actToolMeasure_, &QAction::toggled, [this](bool checked) {
+        if (checked && actToolMove_ && actToolMove_->isChecked())
+            actToolMove_->setChecked(false);
         viewport_->setMeasureMode(checked);
     });
 
@@ -428,49 +431,65 @@ void MainWindow::connectSignals() {
     // Property panel -> viewport
     connect(propertyPanel_, &PropertyPanel::scaleChanged, [this](float v) {
         viewport_->setScaleFactor(v);
+        markProjectDirty();
     });
     connect(propertyPanel_, &PropertyPanel::pointDistanceChanged, [this](float v) {
         viewport_->updateActivePointDistance(v);
+        markProjectDirty();
     });
     connect(propertyPanel_, &PropertyPanel::setPointSource, [this]() {
         viewport_->setActivePointType(POINT_TYPE_SOURCE);
+        propertyPanel_->setPointType(POINT_TYPE_SOURCE);
         propertyPanel_->setOrientationControlsVisible(false);
+        refreshAssetsPointLists();
+        markProjectDirty();
         viewport_->update();
     });
     connect(propertyPanel_, &PropertyPanel::setPointListener, [this]() {
         viewport_->setActivePointType(POINT_TYPE_LISTENER);
+        propertyPanel_->setPointType(POINT_TYPE_LISTENER);
         propertyPanel_->setOrientationControlsVisible(true);
         int idx = viewport_->activePointIndex();
         if (idx >= 0 && idx < static_cast<int>(viewport_->placedPoints().size()))
             propertyPanel_->setPointOrientationYaw(viewport_->placedPoints()[idx].orientationYaw);
+        refreshAssetsPointLists();
+        markProjectDirty();
         viewport_->update();
     });
     connect(propertyPanel_, &PropertyPanel::pointOrientationYawChanged, [this](float yaw) {
         int idx = viewport_->activePointIndex();
         if (idx >= 0 && idx < static_cast<int>(viewport_->placedPoints().size())) {
             viewport_->placedPoints()[idx].orientationYaw = yaw;
+            markProjectDirty();
             viewport_->update();
         }
     });
     connect(propertyPanel_, &PropertyPanel::deletePoint, [this]() {
-        viewport_->removeActivePoint();
+        int idx = viewport_->activePointIndex();
+        if (idx >= 0)
+            undoStack_->push(new RemovePointCommand(viewport_, idx));
     });
     connect(propertyPanel_, &PropertyPanel::deselectPoint, [this]() {
         viewport_->deselectPoint();
     });
     connect(propertyPanel_, &PropertyPanel::toggleTexture, [this]() {
         int si = viewport_->selectedSurfaceIndex();
-        if (si >= 0) viewport_->toggleSurfaceTexture(si);
+        if (si >= 0) {
+            viewport_->toggleSurfaceTexture(si);
+            markProjectDirty();
+        }
     });
     connect(propertyPanel_, &PropertyPanel::loadTexture, [this]() {
         QString path = QFileDialog::getOpenFileName(this,
             "Load Texture Image", QString(),
             "Images (*.png *.jpg *.jpeg *.bmp);;All files (*.*)");
         if (!path.isEmpty()) {
-            if (viewport_->loadTexture(path))
+            if (viewport_->loadTexture(path)) {
+                markProjectDirty();
                 statusBar()->showMessage("Texture loaded: " + QFileInfo(path).fileName());
-            else
+            } else {
                 QMessageBox::warning(this, "Error", "Failed to load texture image.");
+            }
         }
     });
     connect(propertyPanel_, &PropertyPanel::deselectSurface, [this]() {
@@ -478,13 +497,18 @@ void MainWindow::connectSignals() {
     });
     connect(propertyPanel_, &PropertyPanel::pointNameChanged, [this](const QString& name) {
         int idx = viewport_->activePointIndex();
-        if (idx >= 0 && idx < static_cast<int>(viewport_->placedPoints().size()))
+        if (idx >= 0 && idx < static_cast<int>(viewport_->placedPoints().size())) {
             viewport_->placedPoints()[idx].name = name.toStdString();
+            refreshAssetsPointLists();
+            markProjectDirty();
+        }
     });
     connect(propertyPanel_, &PropertyPanel::pointVolumeChanged, [this](float vol) {
         int idx = viewport_->activePointIndex();
-        if (idx >= 0 && idx < static_cast<int>(viewport_->placedPoints().size()))
+        if (idx >= 0 && idx < static_cast<int>(viewport_->placedPoints().size())) {
             viewport_->placedPoints()[idx].volume = vol;
+            markProjectDirty();
+        }
     });
     connect(propertyPanel_, &PropertyPanel::selectPointAudioFile, [this]() {
         int idx = viewport_->activePointIndex();
@@ -495,6 +519,7 @@ void MainWindow::connectSignals() {
         if (path.isEmpty()) return;
         viewport_->placedPoints()[idx].audioFile = path.toStdString();
         propertyPanel_->setPointAudioFile(QFileInfo(path).fileName());
+        markProjectDirty();
     });
 
     // Surface material change -> PropertyPanel update
@@ -502,6 +527,7 @@ void MainWindow::connectSignals() {
         [this](int index, const QString& materialName) {
             if (index == viewport_->selectedSurfaceIndex())
                 propertyPanel_->setMaterialName(materialName);
+            markProjectDirty();
         });
     connect(viewport_, &Viewport3D::surfaceAppearanceChanged, this, &MainWindow::updateMaterialPreview);
 
@@ -511,10 +537,11 @@ void MainWindow::connectSignals() {
         if (idx >= 0 && viewport_->placedPoints()[idx].pointType == POINT_TYPE_SOURCE) {
             viewport_->placedPoints()[idx].audioFile = path.toStdString();
             propertyPanel_->setPointAudioFile(QFileInfo(path).fileName());
+            markProjectDirty();
             statusBar()->showMessage("Audio assigned to source: " + QFileInfo(path).fileName());
         } else {
             soundSourceFile_ = path;
-            updateTitle();
+            markProjectDirty();
             statusBar()->showMessage("Sound loaded: " + path);
         }
     });
@@ -541,48 +568,61 @@ void MainWindow::connectSignals() {
 
 // ==================== Slots ====================
 
-void MainWindow::onNewProject() {
-    if (projectDirty_) {
-        auto res = QMessageBox::question(this, "Unsaved Changes",
-            "Save current project before creating a new one?",
-            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (res == QMessageBox::Cancel) return;
-        if (res == QMessageBox::Save) onSaveProject();
+bool MainWindow::confirmDiscardChanges(const QString& message) {
+    if (!projectDirty_) return true;
+    auto res = QMessageBox::question(this, "Unsaved Changes", message,
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    if (res == QMessageBox::Cancel) return false;
+    if (res == QMessageBox::Save) return onSaveProject();
+    return true;
+}
+
+void MainWindow::markProjectDirty() {
+    if (!projectDirty_) {
+        projectDirty_ = true;
+        updateTitle();
     }
+}
+
+void MainWindow::onNewProject() {
+    if (!confirmDiscardChanges("Save current project before creating a new one?"))
+        return;
 
     QString path = QFileDialog::getOpenFileName(this,
         "Select Room Model for New Project", defaultProjectDir(),
         "3D Models (*.stl *.obj);;STL files (*.stl);;OBJ files (*.obj);;All files (*.*)");
     if (path.isEmpty()) return;
 
+    if (!viewport_->loadModel(path)) {
+        QMessageBox::warning(this, "Error", "Failed to load 3D model: " + path);
+        return;
+    }
+
     sceneManager_.clearAll();
     soundSourceFile_.clear();
     currentProjectFile_.clear();
+    undoStack_->clear();
     projectDirty_ = false;
-    viewport_->clearPlacedPoints();
-    assetsPanel_->clearSurfaces();
-
-    if (viewport_->loadModel(path)) {
-        updateTitle();
-        statusBar()->showMessage("New project created with: " + QFileInfo(path).fileName());
-    } else {
-        QMessageBox::warning(this, "Error", "Failed to load 3D model: " + path);
-        updateTitle();
-        statusBar()->showMessage("New project created (no model)");
-    }
+    updateTitle();
+    statusBar()->showMessage("New project created with: " + QFileInfo(path).fileName());
 }
 
 void MainWindow::onOpenProject() {
+    if (!confirmDiscardChanges("Save current project before opening another?"))
+        return;
+
     QString path = QFileDialog::getOpenFileName(this,
         "Open Project", defaultProjectDir(),
         "Room Projects (*.room);;3D Models (*.stl *.obj);;All files (*.*)");
     if (path.isEmpty()) return;
 
     if (path.endsWith(".stl", Qt::CaseInsensitive) || path.endsWith(".obj", Qt::CaseInsensitive)) {
-        if (viewport_->loadModel(path))
+        if (viewport_->loadModel(path)) {
+            undoStack_->clear();
             statusBar()->showMessage("Loaded: " + path);
-        else
+        } else {
             QMessageBox::warning(this, "Error", "Failed to load 3D model: " + path);
+        }
         return;
     }
 
@@ -622,30 +662,29 @@ bool MainWindow::openProjectFile(const QString& path) {
 
     soundSourceFile_ = data->soundSourceFile;
     currentProjectFile_ = path;
+    undoStack_->clear();
     projectDirty_ = false;
     updateTitle();
     statusBar()->showMessage("Project opened: " + path);
     return true;
 }
 
-void MainWindow::onSaveProject() {
-    if (currentProjectFile_.isEmpty()) {
-        onSaveProjectAs();
-        return;
-    }
-    saveProjectToFile(currentProjectFile_);
+bool MainWindow::onSaveProject() {
+    if (currentProjectFile_.isEmpty())
+        return onSaveProjectAs();
+    return saveProjectToFile(currentProjectFile_);
 }
 
-void MainWindow::onSaveProjectAs() {
+bool MainWindow::onSaveProjectAs() {
     QString path = QFileDialog::getSaveFileName(this,
         "Save Project As", defaultProjectDir(), "Room Projects (*.room)");
-    if (path.isEmpty()) return;
+    if (path.isEmpty()) return false;
     if (!path.endsWith(".room", Qt::CaseInsensitive))
         path += ".room";
-    saveProjectToFile(path);
+    return saveProjectToFile(path);
 }
 
-void MainWindow::saveProjectToFile(const QString& filepath) {
+bool MainWindow::saveProjectToFile(const QString& filepath, bool silent) {
     ProjectData data;
     data.stlFilePath = viewport_->hasModel() ? viewport_->meshData().filePath() : QString();
     data.scaleFactor = viewport_->scaleFactor();
@@ -657,12 +696,17 @@ void MainWindow::saveProjectToFile(const QString& filepath) {
 
     if (ProjectFile::save(filepath, data)) {
         currentProjectFile_ = filepath;
+        undoStack_->setClean();
         projectDirty_ = false;
         addRecentProject(filepath);
         updateTitle();
-        statusBar()->showMessage("Saved: " + filepath);
+        if (!silent)
+            statusBar()->showMessage("Saved: " + filepath);
+        return true;
     } else {
-        QMessageBox::warning(this, "Error", "Failed to save project.");
+        if (!silent)
+            QMessageBox::warning(this, "Error", "Failed to save project.");
+        return false;
     }
 }
 
@@ -689,7 +733,11 @@ void MainWindow::updateRecentProjectsMenu() {
 
     for (auto& path : recent) {
         QFileInfo fi(path);
-        recentProjectsMenu_->addAction(fi.fileName(), [this, path]() { openProjectFile(path); });
+        recentProjectsMenu_->addAction(fi.fileName(), [this, path]() {
+            if (!confirmDiscardChanges("Save current project before opening another?"))
+                return;
+            openProjectFile(path);
+        });
     }
     recentProjectsMenu_->addSeparator();
     recentProjectsMenu_->addAction("Clear Recent", [this]() {
@@ -704,12 +752,23 @@ void MainWindow::onExit() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (projectDirty_) {
-        auto res = QMessageBox::question(this, "Unsaved Changes",
-            "Save project before closing?",
-            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (res == QMessageBox::Cancel) { event->ignore(); return; }
-        if (res == QMessageBox::Save) onSaveProject();
+    if (!confirmDiscardChanges("Save project before closing?")) {
+        event->ignore();
+        return;
+    }
+    if (simQueue_ && (simQueue_->isRunning() || simQueue_->queueSize() > 0)) {
+        auto res = QMessageBox::question(this, "Simulation In Progress",
+            "Simulations are still running or queued. Cancel them and close?",
+            QMessageBox::Yes | QMessageBox::No);
+        if (res != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+        simQueue_->cancelAll();
+    }
+    if (simQueueWindow_) {
+        simQueueWindow_->allowClose();
+        simQueueWindow_->close();
     }
     event->accept();
 }

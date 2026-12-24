@@ -321,7 +321,7 @@ class TestRenderCli : public QObject {
         QVERIFY(proc.waitForFinished(5000));
         QCOMPARE(proc.exitCode(), 0);
         const QByteArray output = proc.readAllStandardOutput();
-        QVERIFY2(output.contains("1.0.0"), qPrintable(QString("Unexpected version output: %1").arg(QString(output))));
+        QVERIFY2(output.contains(SEICHE_VERSION), qPrintable(QString("Unexpected version output: %1").arg(QString(output))));
     }
 
     void testSampleRateOverride() {
@@ -445,6 +445,33 @@ class TestRenderCli : public QObject {
             QVERIFY(badProc.waitForFinished(10000));
             QVERIFY(badProc.exitCode() != 0);
             QVERIFY(badProc.readAllStandardError().contains(bad.first().toUtf8()));
+        }
+    }
+
+    void testInvalidNumericArgsRejected() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString projectDir = tempDir.path();
+        writeSquarePlaneObj(QDir(projectDir).filePath("model.obj"));
+        writeFixtureAudio(QDir(projectDir).filePath("source.wav"));
+        QVERIFY(ProjectFile::save(QDir(projectDir).filePath("fixture.room"), makeProject()));
+
+        const QList<QStringList> badArgs = {
+            {"--sample-rate", "0"},
+            {"--n-rays", "-5"},
+            {"--scattering", "2.0"},
+            {"--max-order", "abc"},
+            {"--dg-poly-order", "0"},
+            {"--dg-max-frequency", "-10"},
+        };
+        for (const QStringList& bad : badArgs) {
+            QProcess proc;
+            proc.setProgram(cliPath_);
+            proc.setArguments(QStringList{"--project", QDir(projectDir).filePath("fixture.room")} + bad);
+            proc.start();
+            QVERIFY(proc.waitForFinished(10000));
+            QVERIFY2(proc.exitCode() != 0,
+                     qPrintable(QString("Expected failure for %1").arg(bad.join(' '))));
         }
     }
 

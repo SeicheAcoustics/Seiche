@@ -93,7 +93,7 @@ def extract_into_own_folder(archive: Path, extracted_root: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--scenes", nargs="+", default=["CR2", "CR3", "CR4"])
+    parser.add_argument("--scenes", nargs="+", default=["CR1", "CR2", "CR3", "CR4"])
     args = parser.parse_args()
 
     wanted = ["Documentation.pdf", "3_surface_descriptions.zip", "4_additional_data.zip"]

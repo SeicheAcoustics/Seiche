@@ -1,6 +1,6 @@
 # Seiche vs measurement: BRAS CR3 chamber music hall (Konzerthaus Berlin)
 
-Generated 2026-12-18 by `validation/compare.py` from Seiche 03353f5 + uncommitted src changes.
+Generated 2026-12-24 by `validation/compare.py` from Seiche 5e26041.
 Measured data: BRAS - Benchmark for Room Acoustical Simulation (Aspöck, Brinkmann, Ackermann, Weinzierl, Vorländer, 2020), DOI 10.14279/depositonce-6726.3, CC BY-SA 4.0. Figures and tables are derived from it under the same licence.
 
 ## Setup

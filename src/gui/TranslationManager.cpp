@@ -7,11 +7,13 @@
 #include <QDialog>
 #include <QEvent>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPointer>
 #include <QSettings>
+#include <QTableWidget>
 #include <QTabWidget>
 #include <QTimer>
 #include <QWidget>
@@ -108,7 +110,20 @@ const QHash<QString, QString>& chineseDictionary() {
         {"Simulation Output Files", "仿真输出文件"}, {"Acoustic Metrics", "声学指标"},
         {"Total (dB)", "总声压级 (dB)"},
         {"Total dB(A)", "总声压级 dB(A)"}, {"Total dB(B)", "总声压级 dB(B)"}, {"Total dB(C)", "总声压级 dB(C)"}, {"Direct (dB)", "直达声 (dB)"},
-        {"Reflected (dB)", "反射声 (dB)"}, {"Stopped", "已停止"}
+        {"Reflected (dB)", "反射声 (dB)"}, {"Stopped", "已停止"},
+        {"Search assets...", "搜索对象…"},
+        {"Search sounds and materials...", "搜索声音和材质…"},
+        {"Point name...", "点名称…"},
+        {"\u25CF Source", "\u25CF 声源"},
+        {"\u25CF Listener", "\u25CF 接收点"},
+        {"Placement (off / Source / Listener / off)", "放置模式（关闭 / 声源 / 接收点 / 关闭）"},
+        {"A/B Comparison", "A/B 对比"},
+        {"Could not save surface groups to user profile", "无法将表面分组保存到用户配置"},
+        {"No metrics available", "暂无声学指标"},
+        {"Save current project before opening another?", "打开其他项目之前是否保存当前项目？"},
+        {"Simulation In Progress", "仿真正在进行"},
+        {"Simulations are still running or queued. Cancel them and close?", "仍有仿真正在运行或排队中。是否取消并关闭？"},
+        {"Auto-save failed", "自动保存失败"}
     };
     return dictionary;
 }
@@ -159,7 +174,8 @@ QString TranslationManager::translate(const QString& source) const {
         {"Playing: ", "正在播放："}, {"Failed to load 3D model: ", "三维模型加载失败："},
         {"Failed to load project: ", "项目加载失败："}, {"Simulation queued: ", "仿真已加入队列："},
         {"Simulation complete: ", "仿真完成："}, {"Elapsed: ", "已用时间："},
-        {"Est. queue: ", "预计队列用时："}
+        {"Est. queue: ", "预计队列用时："},
+        {"Audio assigned to source: ", "已为声源指定音频："}
     };
     for (const auto& pair : prefixes) {
         if (result.startsWith(pair.first)) {
@@ -212,6 +228,24 @@ void TranslationManager::translateObject(QObject* object) {
             const QByteArray key = QByteArray("item_") + QByteArray::number(i);
             const QString base = original(combo, key.constData(), combo->itemText(i));
             combo->setItemText(i, isChinese() ? translate(base) : base);
+        }
+    }
+    if (auto* table = qobject_cast<QTableWidget*>(object)) {
+        for (int c = 0; c < table->columnCount(); ++c) {
+            if (auto* hdr = table->horizontalHeaderItem(c)) {
+                const QByteArray key = QByteArray("hcol_") + QByteArray::number(c);
+                const QString base = original(table, key.constData(), hdr->text());
+                hdr->setText(isChinese() ? translate(base) : base);
+            }
+        }
+        for (int r = 0; r < table->rowCount(); ++r) {
+            for (int c = 0; c < table->columnCount(); ++c) {
+                if (auto* item = table->item(r, c)) {
+                    const QString cur = item->text();
+                    const QString tr = isChinese() ? translate(cur) : cur;
+                    if (tr != cur) item->setText(tr);
+                }
+            }
         }
     }
     const auto actions = object->findChildren<QAction*>(QString(), Qt::FindDirectChildrenOnly);

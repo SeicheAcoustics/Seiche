@@ -28,6 +28,39 @@
 #include <cmath>
 #include <map>
 #include <random>
+#include <set>
+
+namespace {
+
+QString sanitizeFilename(const QString& raw) {
+    QString out;
+    out.reserve(raw.size());
+    for (QChar ch : raw) {
+        if (ch.isLetterOrNumber() || ch == '.' || ch == '_' || ch == '-')
+            out.append(ch);
+        else
+            out.append('_');
+    }
+    while (out.contains(".."))
+        out.replace("..", "_");
+    while (out.startsWith('.'))
+        out.remove(0, 1);
+    if (out.isEmpty())
+        out = "unnamed";
+    return out;
+}
+
+QString uniqueFilename(const QString& baseName, const QString& ext, std::set<QString>& used) {
+    QString candidate = baseName + ext;
+    int suffix = 2;
+    while (used.count(candidate)) {
+        candidate = QString("%1_%2%3").arg(baseName).arg(suffix++).arg(ext);
+    }
+    used.insert(candidate);
+    return candidate;
+}
+
+} // namespace
 #include <tuple>
 
 namespace prs {
@@ -130,7 +163,7 @@ void SimulationWorker::process() {
     for (auto& wi : params_.walls) {
         for (int triIdx : wi.triangleIndices) {
             int baseVert = triIdx * 3;
-            if (baseVert + 2 >= static_cast<int>(params_.modelVertices.size())) continue;
+            if (triIdx < 0 || baseVert + 2 >= static_cast<int>(params_.modelVertices.size())) continue;
 
             Wall wall;
             wall.triangle.v0 = params_.modelVertices[baseVert];
@@ -180,7 +213,10 @@ void SimulationWorker::process() {
         QString appDir = QCoreApplication::applicationDirPath();
         outputDir = QDir(appDir).filePath("outputs/simulation_" + timestamp);
     }
-    QDir().mkpath(outputDir);
+    if (!QDir().mkpath(outputDir)) {
+        emit error(QString("Failed to create output directory: %1").arg(outputDir));
+        return;
+    }
     scene.saveToFile(QDir(outputDir).filePath("scene.json"));
 
     // Build list of listener indices to render
@@ -215,10 +251,16 @@ void SimulationWorker::process() {
                 continue;
             }
             audioFile.applyVolume(source->volume);
-            int fs = audioFile.sampleRate();
-            const std::vector<float>& inputSamples = audioFile.samples();
+            int srcFs = audioFile.sampleRate();
+            int fs = (params_.sampleRateOverridden && params_.sampleRate > 0) ? params_.sampleRate : srcFs;
+            if (fs <= 0) fs = DEFAULT_SAMPLE_RATE;
+            std::vector<float> inputSamples = audioFile.samples();
             if (inputSamples.empty()) { pairsDoneDG += numListeners; continue; }
+            if (srcFs > 0 && srcFs != fs) {
+                inputSamples = SignalProcessing::resample(inputSamples, srcFs, fs);
+            }
 
+            std::set<QString> usedDgFilenames;
             for (int li : listenerIndices) {
                 if (isCancelled()) { emit error("Cancelled"); return; }
                 auto* listener = scene.getListener(li);
@@ -246,12 +288,18 @@ void SimulationWorker::process() {
                     continue;
                 }
 
-                auto outMono = SignalProcessing::fftConvolve(inputSamples, dgResult.impulseResponse);
+                int irFs = (dgResult.sampleRate > 0.0f) ? static_cast<int>(std::lround(dgResult.sampleRate)) : DEFAULT_SAMPLE_RATE;
+                std::vector<float> ir = std::move(dgResult.impulseResponse);
+                if (irFs > 0 && irFs != fs) {
+                    ir = SignalProcessing::resample(ir, irFs, fs);
+                }
+
+                auto outMono = SignalProcessing::fftConvolve(inputSamples, ir);
                 SignalProcessing::normalize(outMono, 0.95f);
 
-                QString listenerName = QString::fromStdString(listener->name).replace(' ', '_');
-                QString sourceName = QString::fromStdString(source->name).replace(' ', '_');
-                QString filename = QString("%1_from_%2.wav").arg(listenerName, sourceName);
+                QString listenerName = sanitizeFilename(QString::fromStdString(listener->name));
+                QString sourceName = sanitizeFilename(QString::fromStdString(source->name));
+                QString filename = uniqueFilename(QString("%1_from_%2").arg(listenerName, sourceName), ".wav", usedDgFilenames);
                 if (!RenderExports::saveMonoWav(QDir(outputDir).filePath(filename), fs, outMono))
                     qWarning() << "Failed to write" << filename;
 
@@ -280,6 +328,7 @@ void SimulationWorker::process() {
     };
     std::map<int, MixedStereo> mixedPerListener;
     std::vector<RenderedPair> renderedPairs;
+    std::set<QString> usedFilenames;
     float globalPeak = 0.0f;
     QJsonArray metricsArray;
 
@@ -444,16 +493,24 @@ void SimulationWorker::process() {
             qInfo() << "  Metrics: T20=" << rtResult.t20 << "s T30=" << rtResult.t30
                     << "s SPL=" << splResult.totalSPL << "dB";
 
-            if (outLeft.empty() && outRight.empty())
+            if (outLeft.empty() && outRight.empty()) {
+                ++pairsDone;
                 continue;
+            }
             if (outLeft.empty()) outLeft.resize(outRight.size(), 0.0f);
             if (outRight.empty()) outRight.resize(outLeft.size(), 0.0f);
             size_t outLen = std::max(outLeft.size(), outRight.size());
             outLeft.resize(outLen, 0.0f);
             outRight.resize(outLen, 0.0f);
 
-            for (float s : outLeft)  globalPeak = std::max(globalPeak, std::abs(s));
-            for (float s : outRight) globalPeak = std::max(globalPeak, std::abs(s));
+            for (float& s : outLeft) {
+                if (!std::isfinite(s)) s = 0.0f;
+                globalPeak = std::max(globalPeak, std::abs(s));
+            }
+            for (float& s : outRight) {
+                if (!std::isfinite(s)) s = 0.0f;
+                globalPeak = std::max(globalPeak, std::abs(s));
+            }
 
             MixedStereo& mix = mixedPerListener[li];
             size_t n = std::max(mix.left.size(), outLen);
@@ -462,9 +519,9 @@ void SimulationWorker::process() {
             for (size_t i = 0; i < outLeft.size(); ++i) mix.left[i] += outLeft[i];
             for (size_t i = 0; i < outRight.size(); ++i) mix.right[i] += outRight[i];
 
-            QString listenerName = QString::fromStdString(listener->name).replace(' ', '_');
-            QString sourceName = QString::fromStdString(source->name).replace(' ', '_');
-            QString filename = QString("%1_from_%2.wav").arg(listenerName, sourceName);
+            QString listenerName = sanitizeFilename(QString::fromStdString(listener->name));
+            QString sourceName = sanitizeFilename(QString::fromStdString(source->name));
+            QString filename = uniqueFilename(QString("%1_from_%2").arg(listenerName, sourceName), ".wav", usedFilenames);
             renderedPairs.push_back({filename, fs, std::move(outLeft), std::move(outRight)});
 
             ++pairsDone;
@@ -472,7 +529,7 @@ void SimulationWorker::process() {
     }
 
     // Apply one shared gain across all rendered stereo pairs (and mixes, clamped if summing exceeds headroom)
-    float sharedGain = (globalPeak > 1e-12f) ? (0.95f / globalPeak) : 1.0f;
+    float sharedGain = (globalPeak > 1e-12f && std::isfinite(globalPeak)) ? (0.95f / globalPeak) : 1.0f;
     for (auto& pair : renderedPairs) {
         for (float& s : pair.left)  s *= sharedGain;
         for (float& s : pair.right) s *= sharedGain;
@@ -485,10 +542,16 @@ void SimulationWorker::process() {
         for (int li : listenerIndices) {
             auto it = mixedPerListener.find(li);
             if (it == mixedPerListener.end()) continue;
-            for (float s : it->second.left)  mixPeak = std::max(mixPeak, std::abs(s));
-            for (float s : it->second.right) mixPeak = std::max(mixPeak, std::abs(s));
+            for (float& s : it->second.left) {
+                if (!std::isfinite(s)) s = 0.0f;
+                mixPeak = std::max(mixPeak, std::abs(s));
+            }
+            for (float& s : it->second.right) {
+                if (!std::isfinite(s)) s = 0.0f;
+                mixPeak = std::max(mixPeak, std::abs(s));
+            }
         }
-        float mixGain = (mixPeak * sharedGain > 0.95f && mixPeak > 1e-12f) ? (0.95f / mixPeak) : sharedGain;
+        float mixGain = (mixPeak * sharedGain > 0.95f && mixPeak > 1e-12f && std::isfinite(mixPeak)) ? (0.95f / mixPeak) : sharedGain;
         int outMixFs = (mixedFs > 0) ? mixedFs : params_.sampleRate;
         for (int li : listenerIndices) {
             auto* listener = scene.getListener(li);
@@ -497,18 +560,17 @@ void SimulationWorker::process() {
             MixedStereo& m = mixedPerListener[li];
             for (float& s : m.left)  s *= mixGain;
             for (float& s : m.right) s *= mixGain;
-            QString listenerName = QString::fromStdString(listener->name).replace(' ', '_');
-            RenderExports::saveStereoWav(QDir(outputDir).filePath(listenerName + "_mixed.wav"), outMixFs, m.left, m.right);
+            QString listenerName = sanitizeFilename(QString::fromStdString(listener->name));
+            QString mixFilename = uniqueFilename(listenerName + "_mixed", ".wav", usedFilenames);
+            RenderExports::saveStereoWav(QDir(outputDir).filePath(mixFilename), outMixFs, m.left, m.right);
         }
     }
 
     // Save metrics JSON
     if (!metricsArray.isEmpty()) {
-        const int reportedRate = params_.sampleRateOverridden
-            ? params_.sampleRate
-            : (params_.sampleRate > 0 ? params_.sampleRate : mixedFs);
+        const int reportedRate = (mixedFs > 0) ? mixedFs : params_.sampleRate;
         QJsonObject metricsRoot;
-        metricsRoot["version"] = "1.0.0";
+        metricsRoot["version"] = SEICHE_VERSION;
         metricsRoot["timestamp"] = QDateTime::currentDateTime().toString(Qt::ISODate);
         metricsRoot["sample_rate"] = reportedRate;
         metricsRoot["pairs"] = metricsArray;

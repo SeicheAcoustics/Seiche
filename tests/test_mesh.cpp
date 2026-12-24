@@ -2,6 +2,8 @@
 #include <QTemporaryFile>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include "rendering/MeshData.h"
 #include "rendering/MeshSimplifier.h"
 #include "rendering/SurfaceGrouper.h"
@@ -315,6 +317,64 @@ private slots:
         QVERIFY2(std::abs(std::abs(signedVol) - expectedVol) < 1e-1,
                  qPrintable(QString("Volume drift (holes or flipped faces): got %1 expected %2")
                                 .arg(std::abs(signedVol)).arg(expectedVol)));
+    }
+
+    void testEmptyAndTruncatedStlRejected() {
+        QTemporaryFile emptyTmp;
+        emptyTmp.setAutoRemove(true);
+        emptyTmp.setFileTemplate(QDir::tempPath() + "/emptyXXXXXX.stl");
+        QVERIFY(emptyTmp.open());
+        QByteArray header(84, '\0');
+        emptyTmp.write(header);
+        emptyTmp.close();
+
+        MeshData mesh;
+        QVERIFY(!mesh.loadSTL(emptyTmp.fileName()));
+
+        // Valid box loaded, then failed load must preserve it
+        QTemporaryFile boxTmp;
+        boxTmp.setAutoRemove(true);
+        boxTmp.setFileTemplate(QDir::tempPath() + "/boxXXXXXX.stl");
+        QVERIFY(boxTmp.open());
+        boxTmp.write(createBoxSTL());
+        boxTmp.close();
+        QVERIFY(mesh.loadSTL(boxTmp.fileName()));
+        const int origCount = mesh.triangleCount();
+        QVERIFY(origCount > 0);
+
+        QTemporaryFile badObj;
+        badObj.setAutoRemove(true);
+        badObj.setFileTemplate(QDir::tempPath() + "/badXXXXXX.obj");
+        QVERIFY(badObj.open());
+        badObj.write("# empty obj\n");
+        badObj.close();
+        QVERIFY(!mesh.loadOBJ(badObj.fileName()));
+        QCOMPARE(mesh.triangleCount(), origCount);
+    }
+
+    void testZeroNormalStlRecomputed() {
+        QByteArray data(84 + 50, '\0');
+        uint32_t count = 1;
+        std::memcpy(data.data() + 80, &count, 4);
+        float tri[12] = {
+            0, 0, 0,        // zero normal
+            0, 0, 0,
+            1, 0, 0,
+            0, 1, 0
+        };
+        std::memcpy(data.data() + 84, tri, sizeof(tri));
+
+        QTemporaryFile tmp;
+        tmp.setAutoRemove(true);
+        tmp.setFileTemplate(QDir::tempPath() + "/zeronormXXXXXX.stl");
+        QVERIFY(tmp.open());
+        tmp.write(data);
+        tmp.close();
+
+        MeshData mesh;
+        QVERIFY(mesh.loadSTL(tmp.fileName()));
+        QVERIFY(mesh.triangles()[0].normal.norm() > 0.99f);
+        QVERIFY(std::abs(mesh.triangles()[0].normal.z() - 1.0f) < 1e-4f);
     }
 };
 

@@ -125,9 +125,15 @@ Relative paths inside a `.room` file (mesh, audio) are resolved against the fold
 | `--n-rays <count>` | `10000` | Number of rays (`ray`). |
 | `--scattering <value>` | `0.1` | Scattering coefficient, 0–1 (`ray`). |
 | `--air-absorption <state>` | `on` | `on` or `off`. |
-| `--dg-poly-order <order>` | `3` | DG polynomial order (`dg2d`/`dg3d`). |
+| `--temperature <celsius>` | `20.0` | Air temperature in Celsius (`-40` to `60`). |
+| `--humidity <percent>` | `50.0` | Relative humidity in percent (`1` to `100`). |
+| `--receiver <model>` | `binaural` | Receiver model: `binaural` or `omni`. |
+| `--mesh-simplification <state>` | `on` | Decimate meshes above 500 triangles: `on` or `off`. |
+| `--seed <n>` | *(random)* | Non-negative integer seed for reproducible ray tracing. |
+| `--dg-poly-order <order>` | `3` | DG polynomial order (`dg2d`/`dg3d`, 1–6). |
 | `--dg-max-frequency <hz>` | `1000` | Highest frequency resolved by DG (`dg2d`/`dg3d`). |
 | `--sample-rate <hz>` | `44100` | Output sample rate. |
+| `--list-surfaces <mesh>` | *(none)* | Print a mesh's surfaces (index, OBJ material, triangle count, area) as JSON and exit. |
 
 Progress is printed to stdout, followed by `Output: <dir>` on success. Errors go to stderr with exit code `1`.
 
