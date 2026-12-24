@@ -10,9 +10,9 @@ on:
   release:
     types: [published]
 
-# A UI release with a new tag fires both push and release; keep only the latest run per tag
+# Cancel superseded runs on the same branch/PR, and deduplicate tag push + UI release
 concurrency:
-  group: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/tags/') && github.ref || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 jobs:

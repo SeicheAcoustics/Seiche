@@ -1,5 +1,7 @@
 #include <QtTest/QtTest>
-#include <QTemporaryFile>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include "core/ProjectFile.h"
 
 using namespace prs;
@@ -31,13 +33,12 @@ private slots:
         pt.audioFile = "sound.wav";
         data.placedPoints.push_back(pt);
 
-        QTemporaryFile tmp;
-        tmp.setAutoRemove(true);
-        tmp.setFileTemplate(QDir::tempPath() + "/testXXXXXX.room");
-        QVERIFY(tmp.open());
-        QString path = tmp.fileName();
-        tmp.close();
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString path = QDir(tempDir.path()).filePath("roundtrip.room");
 
+        QVERIFY(ProjectFile::save(path, data));
+        // Overwriting an existing file must also work (QSaveFile atomic replace on Windows)
         QVERIFY(ProjectFile::save(path, data));
 
         auto loaded = ProjectFile::load(path);
@@ -70,12 +71,14 @@ private slots:
     }
 
     void testLoadCorruptJson() {
-        QTemporaryFile tmp;
-        tmp.setAutoRemove(true);
-        QVERIFY(tmp.open());
-        tmp.write("{ not valid json !!!");
-        QString path = tmp.fileName();
-        tmp.close();
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString path = QDir(tempDir.path()).filePath("corrupt.room");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("{ not valid json !!!");
+        }
 
         auto result = ProjectFile::load(path);
         QVERIFY(!result.has_value());
@@ -83,12 +86,9 @@ private slots:
 
     void testEmptyProject() {
         ProjectData data;
-        QTemporaryFile tmp;
-        tmp.setAutoRemove(true);
-        tmp.setFileTemplate(QDir::tempPath() + "/testXXXXXX.room");
-        QVERIFY(tmp.open());
-        QString path = tmp.fileName();
-        tmp.close();
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString path = QDir(tempDir.path()).filePath("empty.room");
 
         QVERIFY(ProjectFile::save(path, data));
         auto loaded = ProjectFile::load(path);
@@ -98,20 +98,21 @@ private slots:
     }
 
     void testRejectsNonObjectJsonAndClampsValues() {
-        QTemporaryFile arrTmp;
-        arrTmp.setAutoRemove(true);
-        arrTmp.setFileTemplate(QDir::tempPath() + "/arrXXXXXX.room");
-        QVERIFY(arrTmp.open());
-        arrTmp.write("[1, 2, 3]");
-        QString arrPath = arrTmp.fileName();
-        arrTmp.close();
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString arrPath = QDir(tempDir.path()).filePath("arr.room");
+        {
+            QFile f(arrPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[1, 2, 3]");
+        }
         QVERIFY(!ProjectFile::load(arrPath).has_value());
 
-        QTemporaryFile clampTmp;
-        clampTmp.setAutoRemove(true);
-        clampTmp.setFileTemplate(QDir::tempPath() + "/clampXXXXXX.room");
-        QVERIFY(clampTmp.open());
-        clampTmp.write(R"({
+        const QString clampPath = QDir(tempDir.path()).filePath("clamp.room");
+        {
+            QFile f(clampPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"({
             "scaleFactor": -5.0,
             "sampleRate": 0,
             "surfaceMaterials": [
@@ -127,8 +128,7 @@ private slots:
                 {"surfacePoint": {"x": 1, "y": 2, "z": 3}, "normal": {"x": 0, "y": 0, "z": 0}, "volume": -2.0}
             ]
         })");
-        QString clampPath = clampTmp.fileName();
-        clampTmp.close();
+        }
 
         auto loaded = ProjectFile::load(clampPath);
         QVERIFY(loaded.has_value());
