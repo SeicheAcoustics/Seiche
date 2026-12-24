@@ -1,0 +1,100 @@
+{
+  "scene": "CR4",
+  "seiche": "5e26041",
+  "flags": [
+    "--method",
+    "ray",
+    "--receiver",
+    "binaural",
+    "--mesh-simplification",
+    "off",
+    "--seed",
+    "1",
+    "--air-absorption",
+    "on",
+    "--temperature",
+    "20.9",
+    "--humidity",
+    "37.5"
+  ],
+  "physics_parity": {
+    "passed": true,
+    "triangles_verified": 5154,
+    "surfaces_verified": 1475,
+    "materials_verified": 8,
+    "max_absorption_diff": 0.0,
+    "max_scattering_diff": 0.0,
+    "air_absorption": "on",
+    "temperature_c": 20.9,
+    "humidity_percent": 37.5
+  },
+  "hato_angles_deg": [
+    -44,
+    -30,
+    -16,
+    0,
+    16,
+    30,
+    44
+  ],
+  "summary": {
+    "default": {
+      "runtime_s": null,
+      "itd_rmse_ms": 0.059,
+      "ild_rmse_db": 1.45,
+      "iacc_early_mae": 0.213,
+      "iacc_late_mae": 0.078,
+      "coherence_late_lowfreq_mae": 0.081,
+      "coherence_late_by_band": [
+        0.947,
+        0.814,
+        0.389,
+        -0.112,
+        0.013,
+        -0.0
+      ],
+      "measured_coherence_late_by_band": [
+        0.912,
+        0.687,
+        0.206,
+        0.103,
+        0.004,
+        0.031
+      ],
+      "spectral_rms_63_16k_db": 2.73,
+      "string_bark_rms_db": 3.806,
+      "string_mrstft_db": 8.915,
+      "noise_bark_rms_db": 3.446,
+      "noise_mrstft_db": 9.818
+    },
+    "hq": {
+      "runtime_s": null,
+      "itd_rmse_ms": 0.059,
+      "ild_rmse_db": 1.46,
+      "iacc_early_mae": 0.187,
+      "iacc_late_mae": 0.077,
+      "coherence_late_lowfreq_mae": 0.079,
+      "coherence_late_by_band": [
+        0.944,
+        0.812,
+        0.391,
+        -0.109,
+        0.014,
+        0.002
+      ],
+      "measured_coherence_late_by_band": [
+        0.912,
+        0.687,
+        0.206,
+        0.103,
+        0.004,
+        0.031
+      ],
+      "spectral_rms_63_16k_db": 2.74,
+      "string_bark_rms_db": 3.979,
+      "string_mrstft_db": 8.836,
+      "noise_bark_rms_db": 3.503,
+      "noise_mrstft_db": 10.483
+    }
+  }
+}

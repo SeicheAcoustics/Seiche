@@ -13,6 +13,7 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QKeyEvent>
+#include <QElapsedTimer>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QImage>
@@ -53,6 +54,7 @@ public:
     void deselectPoint();
     void clearFullSelection();
     void clearPlacedPoints();
+    void resetCamera();
     void restorePlacedPoints(const std::vector<PlacedPoint>& points);
     void selectPoint(int index);
     void notifyPlacedPointsChanged();
@@ -86,7 +88,9 @@ public:
         std::array<float, NUM_FREQ_BANDS> absorption = {0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f};
         float scattering = DEFAULT_SCATTERING;
     };
-    std::vector<WallInfo> getWallsForAcoustic() const;
+    // Surfaces with no material assigned get the given absorption (all bands) and scattering
+    std::vector<WallInfo> getWallsForAcoustic(float unassignedSurfaceAbsorption,
+                                              float unassignedSurfaceScattering) const;
     Vec3f getScaledRoomCenter() const;
     std::vector<Vec3f> getScaledModelVertices() const;
 
@@ -139,6 +143,8 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dragMoveEvent(QDragMoveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
@@ -146,6 +152,7 @@ protected:
 private:
     void autoNormalizeScale();
     void updateProjection();
+    void stepKeyMovement();
 
     // Drawing helpers
     void drawMeasurementGrid();
@@ -166,6 +173,11 @@ private:
     // Data
     MeshData mesh_;
     Camera camera_;
+
+    // Held WASD/arrow keys pan once per rendered frame (in paintGL), not per OS key repeat,
+    // so panning stays in step with mouse-driven repaints
+    std::set<int> heldMoveKeys_;
+    QElapsedTimer moveClock_;
     float scaleFactor_ = 1.0f;
     Vec3f modelCenter_ = Vec3f::Zero();
 

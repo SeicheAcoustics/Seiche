@@ -1,5 +1,6 @@
 #include "TextureManager.h"
 #include <QImage>
+#include <QOpenGLContext>
 
 namespace prs {
 
@@ -30,11 +31,16 @@ GLuint TextureManager::getOrLoad(const QString& path) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 
-    cache_[path] = texId;
+    if (texId != 0)
+        cache_[path] = texId;
     return texId;
 }
 
 void TextureManager::releaseAll() {
+    if (!QOpenGLContext::currentContext()) {
+        cache_.clear();
+        return;
+    }
     for (auto& [path, texId] : cache_)
         glDeleteTextures(1, &texId);
     cache_.clear();

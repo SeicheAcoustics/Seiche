@@ -264,7 +264,10 @@ void PropertyPanel::setPointControlsEnabled(bool enabled) {
     if (!enabled) {
         sourceBtn_->setText("Source");
         listenerBtn_->setText("Listener");
-        pointNameEdit_->clear();
+        {
+            const QSignalBlocker blocker(pointNameEdit_);
+            pointNameEdit_->clear();
+        }
         pointAudioLabel_->setText("No audio file");
         orientationWidget_->setVisible(false);
         updatingSlider_ = true;

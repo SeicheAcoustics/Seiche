@@ -1,12 +1,15 @@
 #include "MaterialLoader.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonArray>
-#include <QFileInfo>
-#include <QDirIterator>
+#include <QSaveFile>
+#include <algorithm>
+#include <cmath>
 
 namespace prs {
 
@@ -86,25 +89,31 @@ std::optional<Material> MaterialLoader::loadFromFile(const QString& filePath) {
 
     QJsonObject obj = doc.object();
     Material mat;
-    mat.name = obj["name"].toString().toStdString();
+    const QString nameStr = obj["name"].toString();
+    mat.name = (nameStr.isEmpty() ? QFileInfo(filePath).baseName() : nameStr).toStdString();
     mat.category = obj["category"].toString().toStdString();
     mat.thickness = obj["thickness"].toString().toStdString();
-    mat.scattering = static_cast<float>(obj["scattering"].toDouble(0.1));
+    const double scat = obj["scattering"].toDouble(0.1);
+    mat.scattering = std::isfinite(scat) ? std::clamp(static_cast<float>(scat), 0.0f, 1.0f) : 0.1f;
     mat.texturePath = obj["texture"].toString().toStdString();
 
     if (obj.contains("absorption") && obj["absorption"].isObject()) {
         QJsonObject abs = obj["absorption"].toObject();
         for (int i = 0; i < NUM_FREQ_BANDS; ++i) {
             QString key = QString::number(FREQ_BANDS[i]);
-            if (abs.contains(key))
-                mat.absorption[i] = static_cast<float>(abs[key].toDouble(0.2));
+            if (abs.contains(key)) {
+                const double a = abs[key].toDouble(0.2);
+                mat.absorption[i] = std::isfinite(a) ? std::clamp(static_cast<float>(a), 0.0f, 1.0f) : 0.2f;
+            }
         }
     }
 
     if (obj.contains("color") && obj["color"].isArray()) {
         QJsonArray c = obj["color"].toArray();
         if (c.size() >= 3) {
-            mat.color = {c[0].toInt(160), c[1].toInt(160), c[2].toInt(160)};
+            mat.color = {std::clamp(c[0].toInt(160), 0, 255),
+                         std::clamp(c[1].toInt(160), 0, 255),
+                         std::clamp(c[2].toInt(160), 0, 255)};
         }
     }
 
@@ -116,27 +125,31 @@ bool MaterialLoader::saveToFile(const QString& filePath, const Material& materia
     obj["name"] = QString::fromStdString(material.name);
     obj["category"] = QString::fromStdString(material.category);
     obj["thickness"] = QString::fromStdString(material.thickness);
-    obj["scattering"] = static_cast<double>(material.scattering);
+    obj["scattering"] = static_cast<double>(std::clamp(material.scattering, 0.0f, 1.0f));
     obj["texture"] = QString::fromStdString(material.texturePath);
 
     QJsonObject abs;
     for (int i = 0; i < NUM_FREQ_BANDS; ++i)
-        abs[QString::number(FREQ_BANDS[i])] = static_cast<double>(material.absorption[i]);
+        abs[QString::number(FREQ_BANDS[i])] = static_cast<double>(std::clamp(material.absorption[i], 0.0f, 1.0f));
     obj["absorption"] = abs;
 
     QJsonArray c;
-    c.append(material.color[0]);
-    c.append(material.color[1]);
-    c.append(material.color[2]);
+    c.append(std::clamp(material.color[0], 0, 255));
+    c.append(std::clamp(material.color[1], 0, 255));
+    c.append(std::clamp(material.color[2], 0, 255));
     obj["color"] = c;
 
-    QJsonDocument doc(obj);
-    QFile file(filePath);
+    QDir().mkpath(QFileInfo(filePath).absolutePath());
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly))
         return false;
 
-    file.write(doc.toJson(QJsonDocument::Indented));
-    return true;
+    const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    if (file.write(bytes) != bytes.size()) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
 }
 
 } // namespace prs

@@ -1,5 +1,7 @@
 #include <QtTest/QtTest>
-#include <QTemporaryFile>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include "core/ProjectFile.h"
 
 using namespace prs;
@@ -31,13 +33,12 @@ private slots:
         pt.audioFile = "sound.wav";
         data.placedPoints.push_back(pt);
 
-        QTemporaryFile tmp;
-        tmp.setAutoRemove(true);
-        tmp.setFileTemplate(QDir::tempPath() + "/testXXXXXX.room");
-        QVERIFY(tmp.open());
-        QString path = tmp.fileName();
-        tmp.close();
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString path = QDir(tempDir.path()).filePath("roundtrip.room");
 
+        QVERIFY(ProjectFile::save(path, data));
+        // Overwriting an existing file must also work (QSaveFile atomic replace on Windows)
         QVERIFY(ProjectFile::save(path, data));
 
         auto loaded = ProjectFile::load(path);
@@ -70,12 +71,14 @@ private slots:
     }
 
     void testLoadCorruptJson() {
-        QTemporaryFile tmp;
-        tmp.setAutoRemove(true);
-        QVERIFY(tmp.open());
-        tmp.write("{ not valid json !!!");
-        QString path = tmp.fileName();
-        tmp.close();
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString path = QDir(tempDir.path()).filePath("corrupt.room");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("{ not valid json !!!");
+        }
 
         auto result = ProjectFile::load(path);
         QVERIFY(!result.has_value());
@@ -83,18 +86,66 @@ private slots:
 
     void testEmptyProject() {
         ProjectData data;
-        QTemporaryFile tmp;
-        tmp.setAutoRemove(true);
-        tmp.setFileTemplate(QDir::tempPath() + "/testXXXXXX.room");
-        QVERIFY(tmp.open());
-        QString path = tmp.fileName();
-        tmp.close();
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString path = QDir(tempDir.path()).filePath("empty.room");
 
         QVERIFY(ProjectFile::save(path, data));
         auto loaded = ProjectFile::load(path);
         QVERIFY(loaded.has_value());
         QVERIFY(loaded->placedPoints.empty());
         QVERIFY(loaded->surfaceColors.empty());
+    }
+
+    void testRejectsNonObjectJsonAndClampsValues() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString arrPath = QDir(tempDir.path()).filePath("arr.room");
+        {
+            QFile f(arrPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[1, 2, 3]");
+        }
+        QVERIFY(!ProjectFile::load(arrPath).has_value());
+
+        const QString clampPath = QDir(tempDir.path()).filePath("clamp.room");
+        {
+            QFile f(clampPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"({
+            "scaleFactor": -5.0,
+            "sampleRate": 0,
+            "surfaceMaterials": [
+                {
+                    "name": "Weird",
+                    "scattering": 2.5,
+                    "absorption": {"125": -0.3, "250": 1.8},
+                    "color": [-10, 300, 128]
+                },
+                "not-an-object"
+            ],
+            "placedPoints": [
+                {"surfacePoint": {"x": 1, "y": 2, "z": 3}, "normal": {"x": 0, "y": 0, "z": 0}, "volume": -2.0}
+            ]
+        })");
+        }
+
+        auto loaded = ProjectFile::load(clampPath);
+        QVERIFY(loaded.has_value());
+        QCOMPARE(loaded->scaleFactor, 1.0f);
+        QCOMPARE(loaded->sampleRate, DEFAULT_SAMPLE_RATE);
+        QCOMPARE(loaded->surfaceMaterials.size(), size_t(2));
+        QVERIFY(loaded->surfaceMaterials[0].has_value());
+        QCOMPARE(loaded->surfaceMaterials[0]->scattering, 1.0f);
+        QCOMPARE(loaded->surfaceMaterials[0]->absorption[0], 0.0f);
+        QCOMPARE(loaded->surfaceMaterials[0]->absorption[1], 1.0f);
+        QCOMPARE(loaded->surfaceMaterials[0]->color[0], 0);
+        QCOMPARE(loaded->surfaceMaterials[0]->color[1], 255);
+        QVERIFY(!loaded->surfaceMaterials[1].has_value());
+        QCOMPARE(loaded->placedPoints.size(), size_t(1));
+        QVERIFY(loaded->placedPoints[0].normal.norm() > 0.99f);
+        QCOMPARE(loaded->placedPoints[0].volume, 1.0f);
+        QCOMPARE(loaded->placedPoints[0].pointType, std::string(POINT_TYPE_NONE));
     }
 };
 

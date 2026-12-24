@@ -1,57 +1,61 @@
 #include "MeshSimplifier.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <queue>
 #include <set>
-#include <unordered_map>
-#include <unordered_set>
-#include <cmath>
 #include <tuple>
 
 namespace prs {
 
 namespace {
 
-struct PairHash {
-    std::size_t operator()(const std::pair<int,int>& p) const {
-        auto h1 = std::hash<int>{}(p.first);
-        auto h2 = std::hash<int>{}(p.second);
-        return h1 ^ (h2 * 2654435761u);
-    }
-};
-
-using EdgeKey = std::pair<int,int>;
+using EdgeKey = std::pair<int, int>;
 
 EdgeKey makeEdgeKey(int a, int b) {
     return a < b ? EdgeKey{a, b} : EdgeKey{b, a};
 }
 
 int findOrCreateVertex(std::vector<MeshSimplifier::Vertex>& verts,
-                       std::map<std::tuple<float,float,float>, int>& vertexMap,
-                       const Vec3f& pos, int surfaceId) {
-    auto key = std::make_tuple(pos.x(), pos.y(), pos.z());
+                       std::map<std::tuple<float, float, float>, int>& vertexMap,
+                       const Vec3f& pos) {
+    // Normalize -0.0f to +0.0f so coincident vertices map identically everywhere.
+    auto key = std::make_tuple(pos.x() + 0.0f, pos.y() + 0.0f, pos.z() + 0.0f);
     auto it = vertexMap.find(key);
     if (it != vertexMap.end()) return it->second;
     int idx = static_cast<int>(verts.size());
     MeshSimplifier::Vertex v;
     v.pos = pos;
-    v.surfaceId = surfaceId;
     verts.push_back(v);
     vertexMap[key] = idx;
     return idx;
 }
 
+void insertSortedUnique(std::vector<int>& vec, int val) {
+    auto it = std::lower_bound(vec.begin(), vec.end(), val);
+    if (it == vec.end() || *it != val)
+        vec.insert(it, val);
+}
+
+bool isSubset(const std::vector<int>& sub, const std::vector<int>& sup) {
+    return std::includes(sup.begin(), sup.end(), sub.begin(), sub.end());
+}
+
 } // namespace
 
-Eigen::Matrix4f MeshSimplifier::computePlaneQuadric(const Vec3f& v0, const Vec3f& v1, const Vec3f& v2) {
-    Vec3f n = (v1 - v0).cross(v2 - v0);
-    float area = n.norm();
-    if (area < 1e-12f) return Eigen::Matrix4f::Zero();
+Eigen::Matrix4d MeshSimplifier::computePlaneQuadric(const Vec3f& v0, const Vec3f& v1, const Vec3f& v2) {
+    Eigen::Vector3d a = v0.cast<double>();
+    Eigen::Vector3d b = v1.cast<double>();
+    Eigen::Vector3d c = v2.cast<double>();
+    Eigen::Vector3d n = (b - a).cross(c - a);
+    double area = n.norm();
+    if (area < 1e-12) return Eigen::Matrix4d::Zero();
     n /= area;
-    float d = -n.dot(v0);
-    Eigen::Vector4f p(n.x(), n.y(), n.z(), d);
+    double d = -n.dot(a);
+    Eigen::Vector4d p(n.x(), n.y(), n.z(), d);
     return p * p.transpose();
 }
 
@@ -64,14 +68,16 @@ std::vector<Wall> MeshSimplifier::simplify(const std::vector<Wall>& walls,
     // Build indexed mesh
     std::vector<Vertex> verts;
     std::vector<Face> faces;
-    std::map<std::tuple<float,float,float>, int> vertexMap;
+    std::map<std::tuple<float, float, float>, int> vertexMap;
 
     for (int i = 0; i < static_cast<int>(walls.size()); ++i) {
         const auto& tri = walls[i].triangle;
         int sid = (i < static_cast<int>(surfaceIds.size())) ? surfaceIds[i] : 0;
-        int vi0 = findOrCreateVertex(verts, vertexMap, tri.v0, sid);
-        int vi1 = findOrCreateVertex(verts, vertexMap, tri.v1, sid);
-        int vi2 = findOrCreateVertex(verts, vertexMap, tri.v2, sid);
+        int vi0 = findOrCreateVertex(verts, vertexMap, tri.v0);
+        int vi1 = findOrCreateVertex(verts, vertexMap, tri.v1);
+        int vi2 = findOrCreateVertex(verts, vertexMap, tri.v2);
+        if (vi0 == vi1 || vi1 == vi2 || vi2 == vi0)
+            continue;
 
         Face f;
         f.v[0] = vi0; f.v[1] = vi1; f.v[2] = vi2;
@@ -81,14 +87,17 @@ std::vector<Wall> MeshSimplifier::simplify(const std::vector<Wall>& walls,
         faces.push_back(f);
     }
 
-    // Build per-vertex face adjacency
-    std::vector<std::unordered_set<int>> vertFaces(verts.size());
+    // Build per-vertex face adjacency (sorted sets for deterministic cross-platform order)
+    std::vector<std::set<int>> vertFaces(verts.size());
     for (int fi = 0; fi < static_cast<int>(faces.size()); ++fi) {
-        for (int k = 0; k < 3; ++k)
-            vertFaces[faces[fi].v[k]].insert(fi);
+        for (int k = 0; k < 3; ++k) {
+            int vi = faces[fi].v[k];
+            vertFaces[vi].insert(fi);
+            insertSortedUnique(verts[vi].surfaceIds, faces[fi].surfaceId);
+        }
     }
 
-    // Compute vertex quadrics from adjacent faces
+    // Compute vertex quadrics from adjacent faces in double precision
     for (int fi = 0; fi < static_cast<int>(faces.size()); ++fi) {
         auto Q = computePlaneQuadric(
             verts[faces[fi].v[0]].pos,
@@ -99,80 +108,119 @@ std::vector<Wall> MeshSimplifier::simplify(const std::vector<Wall>& walls,
     }
 
     // Detect boundary vertices (edges with only one adjacent face)
-    std::unordered_map<EdgeKey, int, PairHash> edgeFaceCount;
+    std::map<EdgeKey, int> edgeFaceCount;
     for (int fi = 0; fi < static_cast<int>(faces.size()); ++fi) {
         for (int k = 0; k < 3; ++k) {
             auto ek = makeEdgeKey(faces[fi].v[k], faces[fi].v[(k + 1) % 3]);
             edgeFaceCount[ek]++;
         }
     }
-    for (auto& [ek, cnt] : edgeFaceCount) {
+    for (const auto& [ek, cnt] : edgeFaceCount) {
         if (cnt == 1) {
             verts[ek.first].boundary = true;
             verts[ek.second].boundary = true;
         }
     }
 
-    // Mark vertices shared between multiple surface groups
-    for (auto& v : verts) v.surfaceId = -1;
-    for (int fi = 0; fi < static_cast<int>(faces.size()); ++fi) {
-        for (int k = 0; k < 3; ++k) {
-            int vi = faces[fi].v[k];
-            if (verts[vi].surfaceId == -1)
-                verts[vi].surfaceId = faces[fi].surfaceId;
-            else if (verts[vi].surfaceId != faces[fi].surfaceId)
-                verts[vi].surfaceId = -2; // mixed
-        }
-    }
-
-    // Evaluate edge collapse cost
+    // Evaluate edge collapse cost and optimal position
     auto evaluateCollapse = [&](int v0, int v1) -> EdgeCollapse {
         EdgeCollapse ec;
         ec.v0 = v0;
         ec.v1 = v1;
-        ec.cost = std::numeric_limits<float>::max();
+        ec.ver0 = verts[v0].version;
+        ec.ver1 = verts[v1].version;
+        ec.cost = std::numeric_limits<double>::max();
 
-        // Forbid collapsing edges that cross surface boundaries
-        if (verts[v0].surfaceId >= 0 && verts[v1].surfaceId >= 0 &&
-            verts[v0].surfaceId != verts[v1].surfaceId) {
+        // Surface-group preservation: only allow collapsing when one vertex's incident surface
+        // set is a subset of the other's. If strictly a subset, pin the collapse to the higher-order
+        // feature vertex (crease/corner/material seam) so boundaries and corners never drift.
+        const bool s0SubS1 = isSubset(verts[v0].surfaceIds, verts[v1].surfaceIds);
+        const bool s1SubS0 = isSubset(verts[v1].surfaceIds, verts[v0].surfaceIds);
+        if (!s0SubS1 && !s1SubS0)
             return ec;
-        }
 
-        // Heavy penalty for boundary edges to preserve room shape
-        float boundaryPenalty = 1.0f;
-        if (verts[v0].boundary || verts[v1].boundary)
-            boundaryPenalty = 100.0f;
+        bool pinToV0 = s1SubS0 && !s0SubS1;
+        bool pinToV1 = s0SubS1 && !s1SubS0;
+        if (verts[v0].boundary && !verts[v1].boundary) pinToV0 = true;
+        if (verts[v1].boundary && !verts[v0].boundary) pinToV1 = true;
+        if (pinToV0 && pinToV1)
+            return ec;
 
-        Eigen::Matrix4f Q = verts[v0].quadric + verts[v1].quadric;
+        const Eigen::Matrix4d Q = verts[v0].quadric + verts[v1].quadric;
+        auto evalQuadric = [&](const Eigen::Vector3d& p) -> double {
+            Eigen::Vector4d v(p.x(), p.y(), p.z(), 1.0);
+            double val = v.transpose() * Q * v;
+            return (std::isfinite(val) && val > 0.0) ? val : 0.0;
+        };
 
-        // Try to find optimal position via solving Q * v = 0
-        Eigen::Matrix4f Qbar = Q;
-        Qbar(3, 0) = 0; Qbar(3, 1) = 0; Qbar(3, 2) = 0; Qbar(3, 3) = 1;
+        const Eigen::Vector3d p0 = verts[v0].pos.cast<double>();
+        const Eigen::Vector3d p1 = verts[v1].pos.cast<double>();
+        const Eigen::Vector3d mid = 0.5 * (p0 + p1);
 
-        float det = Qbar.determinant();
-        if (std::abs(det) > 1e-10f) {
-            Eigen::Vector4f rhs(0, 0, 0, 1);
-            Eigen::Vector4f opt = Qbar.inverse() * rhs;
-            ec.optimalPos = Vec3f(opt.x(), opt.y(), opt.z());
+        Eigen::Vector3d bestPos = mid;
+        double bestErr = std::numeric_limits<double>::max();
+
+        if (pinToV0) {
+            bestPos = p0;
+            bestErr = evalQuadric(p0);
+        } else if (pinToV1) {
+            bestPos = p1;
+            bestErr = evalQuadric(p1);
         } else {
-            ec.optimalPos = (verts[v0].pos + verts[v1].pos) * 0.5f;
+            // Evaluate midpoint and endpoints first (safe fallback for rank-1/rank-2 quadrics)
+            for (const Eigen::Vector3d& cand : {mid, p0, p1}) {
+                double err = evalQuadric(cand);
+                if (err < bestErr) {
+                    bestErr = err;
+                    bestPos = cand;
+                }
+            }
+
+            // For strictly interior non-boundary vertices, also try the optimal 3x3 QEM solve
+            // when the upper-left Hessian is well-conditioned and the solution stays near the edge.
+            const bool isSeamOrBoundary = verts[v0].boundary || verts[v1].boundary
+                                       || verts[v0].surfaceIds.size() > 1
+                                       || verts[v1].surfaceIds.size() > 1;
+            if (!isSeamOrBoundary) {
+                const Eigen::Matrix3d A = Q.block<3, 3>(0, 0);
+                const Eigen::Vector3d b = Q.block<3, 1>(0, 3);
+                const double scale = A.trace() / 3.0;
+                const double det = A.determinant();
+                if (scale > 1e-12 && std::abs(det) > 1e-6 * scale * scale * scale) {
+                    Eigen::Vector3d opt = A.ldlt().solve(-b);
+                    const double edgeLenSq = (p1 - p0).squaredNorm();
+                    if (opt.allFinite() && (opt - mid).squaredNorm() <= 4.0 * std::max(edgeLenSq, 1e-12)) {
+                        double err = evalQuadric(opt);
+                        if (err + 1e-12 < bestErr) {
+                            bestErr = err;
+                            bestPos = opt;
+                        }
+                    }
+                }
+            }
         }
 
-        Eigen::Vector4f vbar(ec.optimalPos.x(), ec.optimalPos.y(), ec.optimalPos.z(), 1.0f);
-        ec.cost = std::max(0.0f, static_cast<float>(vbar.transpose() * Q * vbar)) * boundaryPenalty;
+        const bool hasBoundary = verts[v0].boundary || verts[v1].boundary;
+        const bool hasSeam = (verts[v0].surfaceIds.size() > 1) || (verts[v1].surfaceIds.size() > 1);
+        const double penalty = hasBoundary ? 100.0 : 1.0;
+        // Prefer collapsing pure interior edges before seam/crease or boundary edges when cost == 0.
+        const double tieBreak = (hasBoundary ? 1e-7 : 0.0) + (hasSeam ? 1e-9 : 0.0);
+
+        ec.optimalPos = bestPos.cast<float>();
+        ec.cost = bestErr * penalty + tieBreak;
         return ec;
     };
 
-    // Build priority queue
+    // Build priority queue deterministically
     std::priority_queue<EdgeCollapse, std::vector<EdgeCollapse>, std::greater<EdgeCollapse>> pq;
-    std::unordered_set<EdgeKey, PairHash> insertedEdges;
+    std::set<EdgeKey> insertedEdges;
 
     for (int fi = 0; fi < static_cast<int>(faces.size()); ++fi) {
         for (int k = 0; k < 3; ++k) {
             auto ek = makeEdgeKey(faces[fi].v[k], faces[fi].v[(k + 1) % 3]);
             if (insertedEdges.insert(ek).second) {
                 auto ec = evaluateCollapse(ek.first, ek.second);
-                if (ec.cost < std::numeric_limits<float>::max())
+                if (ec.cost < std::numeric_limits<double>::max())
                     pq.push(ec);
             }
         }
@@ -187,6 +235,63 @@ std::vector<Wall> MeshSimplifier::simplify(const std::vector<Wall>& walls,
         return v;
     };
 
+    // Reject collapses that invert/degenerate any surviving adjacent triangle or fold two
+    // distinct faces onto the same 3 vertices (which would pinch a closed room shell flat).
+    auto wouldCorruptTopologyOrNormals = [&](int rv0, int rv1, const Vec3f& newPos) -> bool {
+        const Eigen::Vector3d pNew = newPos.cast<double>();
+
+        // Collect opposite edges of surviving faces around rv0 to detect duplicate faces.
+        std::set<EdgeKey> rv0OppEdges;
+        auto checkFace = [&](int fi, bool recordRv0Opp) -> bool {
+            if (faces[fi].removed) return false;
+            int a = findRoot(faces[fi].v[0]);
+            int b = findRoot(faces[fi].v[1]);
+            int c = findRoot(faces[fi].v[2]);
+            if (a == b || b == c || c == a) return false;
+
+            const bool has0 = (a == rv0 || b == rv0 || c == rv0);
+            const bool has1 = (a == rv1 || b == rv1 || c == rv1);
+            if (has0 && has1) return false; // This face is removed by the collapse.
+
+            if (recordRv0Opp) {
+                int o1 = (a == rv0) ? b : a;
+                int o2 = (c == rv0) ? b : c;
+                rv0OppEdges.insert(makeEdgeKey(o1, o2));
+            } else {
+                int o1 = (a == rv1) ? b : a;
+                int o2 = (c == rv1) ? b : c;
+                if (rv0OppEdges.count(makeEdgeKey(o1, o2)))
+                    return true; // Would collapse two distinct faces onto identical vertices.
+            }
+
+            const Eigen::Vector3d pa = verts[a].pos.cast<double>();
+            const Eigen::Vector3d pb = verts[b].pos.cast<double>();
+            const Eigen::Vector3d pc = verts[c].pos.cast<double>();
+            const Eigen::Vector3d oldN = (pb - pa).cross(pc - pa);
+            const double oldLen = oldN.norm();
+
+            const Eigen::Vector3d qa = (a == rv0 || a == rv1) ? pNew : pa;
+            const Eigen::Vector3d qb = (b == rv0 || b == rv1) ? pNew : pb;
+            const Eigen::Vector3d qc = (c == rv0 || c == rv1) ? pNew : pc;
+            const Eigen::Vector3d newN = (qb - qa).cross(qc - qa);
+            const double newLen = newN.norm();
+
+            if (newLen < 1e-10)
+                return true;
+            if (oldLen > 1e-10 && oldN.dot(newN) <= 0.2 * oldLen * newLen)
+                return true;
+            return false;
+        };
+
+        for (int fi : vertFaces[rv0]) {
+            if (checkFace(fi, true)) return true;
+        }
+        for (int fi : vertFaces[rv1]) {
+            if (checkFace(fi, false)) return true;
+        }
+        return false;
+    };
+
     int activeFaces = static_cast<int>(faces.size());
 
     while (activeFaces > targetCount && !pq.empty()) {
@@ -197,23 +302,38 @@ std::vector<Wall> MeshSimplifier::simplify(const std::vector<Wall>& walls,
         int rv1 = findRoot(ec.v1);
         if (rv0 == rv1) continue;
 
+        // Skip stale queue entries whose endpoints were already remapped or moved.
+        if (rv0 != ec.v0 || rv1 != ec.v1 ||
+            verts[rv0].version != ec.ver0 || verts[rv1].version != ec.ver1) {
+            continue;
+        }
+
+        if (wouldCorruptTopologyOrNormals(rv0, rv1, ec.optimalPos))
+            continue;
+
         // Collapse rv1 into rv0
         remap[rv1] = rv0;
         verts[rv0].pos = ec.optimalPos;
         verts[rv0].quadric = verts[rv0].quadric + verts[rv1].quadric;
+        verts[rv0].version++;
         if (verts[rv1].boundary) verts[rv0].boundary = true;
-        if (verts[rv0].surfaceId != verts[rv1].surfaceId)
-            verts[rv0].surfaceId = -2;
+        for (int sid : verts[rv1].surfaceIds)
+            insertSortedUnique(verts[rv0].surfaceIds, sid);
 
-        // Update faces
-        std::unordered_set<EdgeKey, PairHash> newEdges;
+        // Update faces and collect edges incident to rv0 for re-evaluation
         for (int fi : vertFaces[rv1]) {
-            if (faces[fi].removed) continue;
-            vertFaces[rv0].insert(fi);
+            if (!faces[fi].removed)
+                vertFaces[rv0].insert(fi);
         }
+        vertFaces[rv1].clear();
 
-        for (int fi : vertFaces[rv0]) {
-            if (faces[fi].removed) continue;
+        std::set<EdgeKey> newEdges;
+        for (auto it = vertFaces[rv0].begin(); it != vertFaces[rv0].end(); ) {
+            int fi = *it;
+            if (faces[fi].removed) {
+                it = vertFaces[rv0].erase(it);
+                continue;
+            }
             for (int k = 0; k < 3; ++k)
                 faces[fi].v[k] = findRoot(faces[fi].v[k]);
 
@@ -223,21 +343,22 @@ std::vector<Wall> MeshSimplifier::simplify(const std::vector<Wall>& walls,
                 faces[fi].v[2] == faces[fi].v[0]) {
                 faces[fi].removed = true;
                 activeFaces--;
+                it = vertFaces[rv0].erase(it);
                 continue;
             }
 
-            // Collect new edges for re-evaluation
             for (int k = 0; k < 3; ++k) {
                 int a = faces[fi].v[k];
                 int b = faces[fi].v[(k + 1) % 3];
                 if (a == rv0 || b == rv0)
                     newEdges.insert(makeEdgeKey(a, b));
             }
+            ++it;
         }
 
-        for (auto& ek : newEdges) {
+        for (const auto& ek : newEdges) {
             auto newEc = evaluateCollapse(ek.first, ek.second);
-            if (newEc.cost < std::numeric_limits<float>::max())
+            if (newEc.cost < std::numeric_limits<double>::max())
                 pq.push(newEc);
         }
     }

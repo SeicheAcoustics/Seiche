@@ -6,7 +6,10 @@
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/${presetName}"
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{QT_PREFIX_PATH}"
+      }
     },
     {
       "name": "debug",
@@ -55,7 +58,8 @@
         "outputOnFailure": true
       },
       "environment": {
-        "QT_QPA_PLATFORM": "offscreen"
+        "QT_QPA_PLATFORM": "offscreen",
+        "QT_ASSUME_STDERR_HAS_CONSOLE": "1"
       }
     }
   ]

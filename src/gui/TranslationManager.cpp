@@ -7,11 +7,13 @@
 #include <QDialog>
 #include <QEvent>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPointer>
 #include <QSettings>
+#include <QTableWidget>
 #include <QTabWidget>
 #include <QTimer>
 #include <QWidget>
@@ -35,7 +37,7 @@ const QHash<QString, QString>& chineseDictionary() {
         {"Clear Recent", "清除最近记录"}, {"(empty)", "（空）"}, {"E&xit", "退出(&X)"},
         {"&Undo", "撤销(&U)"}, {"&Redo", "重做(&R)"}, {"Cu&t", "剪切(&T)"},
         {"&Copy", "复制(&C)"}, {"&Paste", "粘贴(&P)"}, {"&Delete", "删除(&D)"},
-        {"Select &All", "全选(&A)"}, {"Simulation &Queue", "仿真队列(&Q)"},
+        {"Select &All", "全选(&A)"}, {"Simulation &Queue", "仿真队列(&Q)"}, {"&Reset Camera", "重置相机(&R)"},
         {"&Preferences...", "偏好设置(&P)…"}, {"&Display Settings...", "显示设置(&D)…"},
         {"&Audio Settings...", "音频设置(&A)…"}, {"Si&mulation Settings...", "仿真设置(&M)…"},
         {"&Keyboard Shortcuts...", "键盘快捷键(&K)…"}, {"Language", "语言"},
@@ -95,7 +97,7 @@ const QHash<QString, QString>& chineseDictionary() {
         {"Undo", "撤销"}, {"Redo", "重做"}, {"Copy Point", "复制点"},
         {"Cut Point", "剪切点"}, {"Paste Point", "粘贴点"}, {"Delete Point", "删除点"},
         {"Clear All Points", "清除所有点"}, {"Toggle Transparency", "切换透明显示"},
-        {"Move View", "移动视图"}, {"Zoom Toward Cursor", "朝光标缩放"}, {"Mouse Wheel", "鼠标滚轮"},
+        {"Move View", "移动视图"}, {"Reset Camera", "重置相机"}, {"Zoom Toward Cursor", "朝光标缩放"}, {"Mouse Wheel", "鼠标滚轮"}, {"Zoom In / Out", "放大 / 缩小"},
         {"Render Options", "仿真选项"}, {"Select listeners to render:", "选择需要仿真的接收点："},
         {"Select All", "全选"}, {"Deselect All", "全不选"}, {"Cancel", "取消"},
         {"Simulation Method", "仿真方法"}, {"Method:", "方法："},
@@ -106,8 +108,22 @@ const QHash<QString, QString>& chineseDictionary() {
         {"Playback", "播放"}, {"Stop", "停止"}, {"Play A", "播放 A"},
         {"Play B", "播放 B"}, {"Toggle A/B", "切换 A/B"},
         {"Simulation Output Files", "仿真输出文件"}, {"Acoustic Metrics", "声学指标"},
-        {"Total (dB)", "总声压级 (dB)"}, {"Direct (dB)", "直达声 (dB)"},
-        {"Reflected (dB)", "反射声 (dB)"}, {"Stopped", "已停止"}
+        {"Total (dB)", "总声压级 (dB)"},
+        {"Total dB(A)", "总声压级 dB(A)"}, {"Total dB(B)", "总声压级 dB(B)"}, {"Total dB(C)", "总声压级 dB(C)"}, {"Direct (dB)", "直达声 (dB)"},
+        {"Reflected (dB)", "反射声 (dB)"}, {"Stopped", "已停止"},
+        {"Search assets...", "搜索对象…"},
+        {"Search sounds and materials...", "搜索声音和材质…"},
+        {"Point name...", "点名称…"},
+        {"\u25CF Source", "\u25CF 声源"},
+        {"\u25CF Listener", "\u25CF 接收点"},
+        {"Placement (off / Source / Listener / off)", "放置模式（关闭 / 声源 / 接收点 / 关闭）"},
+        {"A/B Comparison", "A/B 对比"},
+        {"Could not save surface groups to user profile", "无法将表面分组保存到用户配置"},
+        {"No metrics available", "暂无声学指标"},
+        {"Save current project before opening another?", "打开其他项目之前是否保存当前项目？"},
+        {"Simulation In Progress", "仿真正在进行"},
+        {"Simulations are still running or queued. Cancel them and close?", "仍有仿真正在运行或排队中。是否取消并关闭？"},
+        {"Auto-save failed", "自动保存失败"}
     };
     return dictionary;
 }
@@ -157,7 +173,9 @@ QString TranslationManager::translate(const QString& source) const {
         {"Sound loaded: ", "已加载声音："}, {"Texture loaded: ", "已加载纹理："},
         {"Playing: ", "正在播放："}, {"Failed to load 3D model: ", "三维模型加载失败："},
         {"Failed to load project: ", "项目加载失败："}, {"Simulation queued: ", "仿真已加入队列："},
-        {"Simulation complete: ", "仿真完成："}
+        {"Simulation complete: ", "仿真完成："}, {"Elapsed: ", "已用时间："},
+        {"Est. queue: ", "预计队列用时："},
+        {"Audio assigned to source: ", "已为声源指定音频："}
     };
     for (const auto& pair : prefixes) {
         if (result.startsWith(pair.first)) {
@@ -210,6 +228,24 @@ void TranslationManager::translateObject(QObject* object) {
             const QByteArray key = QByteArray("item_") + QByteArray::number(i);
             const QString base = original(combo, key.constData(), combo->itemText(i));
             combo->setItemText(i, isChinese() ? translate(base) : base);
+        }
+    }
+    if (auto* table = qobject_cast<QTableWidget*>(object)) {
+        for (int c = 0; c < table->columnCount(); ++c) {
+            if (auto* hdr = table->horizontalHeaderItem(c)) {
+                const QByteArray key = QByteArray("hcol_") + QByteArray::number(c);
+                const QString base = original(table, key.constData(), hdr->text());
+                hdr->setText(isChinese() ? translate(base) : base);
+            }
+        }
+        for (int r = 0; r < table->rowCount(); ++r) {
+            for (int c = 0; c < table->columnCount(); ++c) {
+                if (auto* item = table->item(r, c)) {
+                    const QString cur = item->text();
+                    const QString tr = isChinese() ? translate(cur) : cur;
+                    if (tr != cur) item->setText(tr);
+                }
+            }
         }
     }
     const auto actions = object->findChildren<QAction*>(QString(), Qt::FindDirectChildrenOnly);

@@ -1,0 +1,20 @@
+[project]
+name = "seiche-validation"
+version = "0.1.0"
+description = "Compare Seiche simulations with measured room impulse responses (BRAS benchmark)"
+requires-python = ">=3.10,<3.15"
+dependencies = [
+    "h5py",
+    "matplotlib",
+    "networkx>=3.4.2",
+    "numpy",
+    "openskp",
+    "pyfar",
+    "pyrato",
+    "scipy",
+    "soundfile",
+    "trimesh>=5.2.2",
+]
+
+[tool.uv]
+package = false

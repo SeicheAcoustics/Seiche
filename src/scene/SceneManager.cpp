@@ -55,6 +55,8 @@ void SceneManager::clearAll() {
     listeners_.clear();
     selectedSourceIndex_   = -1;
     selectedListenerIndex_ = -1;
+    nextSourceId_          = 1;
+    nextListenerId_        = 1;
 }
 
 SoundSource* SceneManager::getSoundSource(int index) {
@@ -101,9 +103,9 @@ void SceneManager::clearSelection() {
 }
 
 std::optional<std::pair<std::string, int>> SceneManager::getSelectedObject() const {
-    if (selectedSourceIndex_ >= 0)
+    if (selectedSourceIndex_ >= 0 && selectedSourceIndex_ < static_cast<int>(soundSources_.size()))
         return std::make_pair(std::string("source"), selectedSourceIndex_);
-    if (selectedListenerIndex_ >= 0)
+    if (selectedListenerIndex_ >= 0 && selectedListenerIndex_ < static_cast<int>(listeners_.size()))
         return std::make_pair(std::string("listener"), selectedListenerIndex_);
     return std::nullopt;
 }
@@ -155,7 +157,9 @@ void SceneManager::loadFromFile(const QString& filepath) {
     QFile file(filepath);
     if (!file.open(QIODevice::ReadOnly)) return;
 
-    auto doc  = QJsonDocument::fromJson(file.readAll());
+    QJsonParseError err;
+    auto doc = QJsonDocument::fromJson(file.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
     auto root = doc.object();
 
     clearAll();
@@ -185,6 +189,8 @@ void SceneManager::loadFromFile(const QString& filepath) {
             l.markerColor = {mc[0].toInt(), mc[1].toInt(), mc[2].toInt()};
         listeners_.push_back(std::move(l));
     }
+    nextSourceId_   = static_cast<int>(soundSources_.size()) + 1;
+    nextListenerId_ = static_cast<int>(listeners_.size()) + 1;
 }
 
 QString SceneManager::getSummary() const {

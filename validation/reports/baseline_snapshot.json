@@ -1,0 +1,748 @@
+{
+  "seiche": "03353f5 + uncommitted src changes",
+  "tier1": {
+    "seiche": "03353f5 + uncommitted src changes",
+    "elapsed_s": 2.19,
+    "passed_count": 1,
+    "total_count": 12,
+    "gates": [
+      {
+        "gate_id": "T1.1",
+        "title": "Free-field anechoic frequency flatness (50 Hz \u2013 16 kHz)",
+        "passed": false,
+        "metric_summary": "max |dev| = 17.49 dB (midband ripple = 1.74 dB)",
+        "threshold_summary": "max |dev| <= 0.75 dB over 50 Hz \u2013 16 kHz",
+        "details": {
+          "max_deviation_db_50_16k": 17.486,
+          "midband_ptp_db": 1.742,
+          "spectrum_rel_1k_db": {
+            "31Hz": -11.87,
+            "63Hz": -5.59,
+            "125Hz": -0.12,
+            "250Hz": -0.02,
+            "500Hz": -0.01,
+            "1000Hz": 0.0,
+            "2000Hz": -0.0,
+            "4000Hz": -0.22,
+            "8000Hz": -6.24,
+            "16000Hz": -17.49
+          }
+        }
+      },
+      {
+        "gate_id": "T1.2",
+        "title": "Free-field group-delay alignment & sub-sample arrival timing",
+        "passed": false,
+        "metric_summary": "inter-band spread = 1.03 ms, delay err = 0.90 samples",
+        "threshold_summary": "spread <= 0.25 ms, delay err <= 0.30 samples",
+        "details": {
+          "group_delay_spread_ms_125_8k": 1.035,
+          "band_timing_offset_ms": {
+            "125Hz": 1.029,
+            "250Hz": 0.149,
+            "500Hz": 0.008,
+            "1000Hz": -0.005,
+            "2000Hz": 0.003,
+            "4000Hz": 0.021,
+            "8000Hz": 0.038
+          },
+          "max_fractional_delay_error_samples": 0.904
+        }
+      },
+      {
+        "gate_id": "T1.3",
+        "title": "Free-field inverse-square distance attenuation (1 m .. 8 m)",
+        "passed": true,
+        "metric_summary": "max error = 0.00 dB (levels: [0.0, -6.02, -12.04, -18.06] dB)",
+        "threshold_summary": "max error <= 0.20 dB vs -6.02 dB/doubling",
+        "details": {
+          "relative_levels_db": [
+            0.0,
+            -6.021,
+            -12.042,
+            -18.065
+          ],
+          "expected_db": [
+            -0.0,
+            -6.021,
+            -12.041,
+            -18.062
+          ],
+          "max_error_db": 0.003
+        }
+      },
+      {
+        "gate_id": "T1.4",
+        "title": "Octave-band decay isolation (no cross-band T20 bleeding)",
+        "passed": false,
+        "metric_summary": "4kHz T20=1.56s (Eyring 0.12s, 1150% err); 125Hz T20=1.67s (Eyring 0.16s, 918% err)",
+        "threshold_summary": "4 kHz err <= 20%, 125 Hz err <= 25%",
+        "details": {
+          "simulated_T20_s": {
+            "125": 1.666,
+            "250": 1.557,
+            "500": 1.539,
+            "1000": 1.569,
+            "2000": 1.572,
+            "4000": 1.556
+          },
+          "eyring_T60_s": {
+            "125": 0.164,
+            "250": 1.567,
+            "500": 1.567,
+            "1000": 1.567,
+            "2000": 1.567,
+            "4000": 0.124
+          },
+          "rel_err_4000Hz": 11.504,
+          "rel_err_125Hz": 9.184
+        }
+      },
+      {
+        "gate_id": "T1.5",
+        "title": "Exact Allen & Berkley shoebox ISM reflected/direct energy (order 3)",
+        "passed": false,
+        "metric_summary": "refl/direct = +9.87 dB (analytical +7.71 dB, err 2.16 dB)",
+        "threshold_summary": "error <= 0.35 dB across 63 image sources",
+        "details": {
+          "expected_image_count": 63,
+          "analytical_refl_to_direct_db": 7.707,
+          "simulated_refl_to_direct_db": 9.871,
+          "error_db": 2.165
+        }
+      },
+      {
+        "gate_id": "T1.6",
+        "title": "ISM + RT energy conservation across maxOrder = 1, 3, 6 (>120 planes)",
+        "passed": false,
+        "metric_summary": "C80 spread=4.62 dB, EDT spread=19.9%, tot/dir spread=2.02 dB",
+        "threshold_summary": "C80 spread <= 0.9 dB, EDT spread <= 10%, energy spread <= 0.5 dB",
+        "details": {
+          "C80_1kHz_db": {
+            "1": -0.409396400345349,
+            "3": 0.7604122559488359,
+            "6": -3.855785732583708
+          },
+          "EDT_1kHz_s": {
+            "1": 1.5698320357494158,
+            "3": 1.4800242202484337,
+            "6": 1.8014774613906357
+          },
+          "T20_1kHz_s": {
+            "1": 1.685376361794544,
+            "3": 1.637190265909457,
+            "6": 1.6387613194563682
+          },
+          "tot_to_direct_db": {
+            "1": 14.579834041284235,
+            "3": 14.87215804586536,
+            "6": 12.847458879607803
+          }
+        }
+      },
+      {
+        "gate_id": "T1.7",
+        "title": "Diffuse decay accuracy & full T30 tail across small/medium/large rooms",
+        "passed": false,
+        "metric_summary": "worst T20 err = 8.3%, worst |T30-T20|/T20 = 10.1%",
+        "threshold_summary": "T20 err <= 10% vs Eyring, |T30 - T20|/T20 <= 7%",
+        "details": {
+          "small_reverb": {
+            "eyring_s": 1.248,
+            "T20_s": 1.145,
+            "T30_s": 1.029,
+            "T20_rel_err": 0.083,
+            "T30_vs_T20_rel_diff": 0.101
+          },
+          "medium_room": {
+            "eyring_s": 0.719,
+            "T20_s": 0.756,
+            "T30_s": 0.739,
+            "T20_rel_err": 0.052,
+            "T30_vs_T20_rel_diff": 0.022
+          },
+          "large_hall": {
+            "eyring_s": 2.493,
+            "T20_s": 2.546,
+            "T30_s": 2.548,
+            "T20_rel_err": 0.021,
+            "T30_vs_T20_rel_diff": 0.001
+          }
+        }
+      },
+      {
+        "gate_id": "T1.8",
+        "title": "ISO 9613-1 air absorption decay rate at 2 kHz & 4 kHz",
+        "passed": false,
+        "metric_summary": "m_sim(4k)=0.00056 vs ISO=0.00683 (worst err 91.9%)",
+        "threshold_summary": "estimated air attenuation within 12% of ISO 9613-1",
+        "details": {
+          "T20_off": {
+            "1000": 7.6751175800445655,
+            "2000": 7.661361723859944,
+            "4000": 7.721381404396845
+          },
+          "T20_on": {
+            "1000": 7.469658138059626,
+            "2000": 7.258964036667617,
+            "4000": 6.978659695030353
+          },
+          "estimated_m_np_per_m": {
+            "2000": 0.00029,
+            "4000": 0.00056
+          },
+          "iso9613_m_np_per_m": {
+            "2000": 0.00228,
+            "4000": 0.00683
+          },
+          "rel_errors": {
+            "2000": 0.872,
+            "4000": 0.919
+          }
+        }
+      },
+      {
+        "gate_id": "T1.9",
+        "title": "Perceptual late-tail Gaussianity & echo density at default 10k rays (V=7000 m\u00b3)",
+        "passed": false,
+        "metric_summary": "median kurtosis = 45.08 (Gaussian=3.0), NED = 0.13 (Gaussian=1.0)",
+        "threshold_summary": "kurtosis <= 5.0 and NED >= 0.85 at 10,000 rays",
+        "details": {
+          "window_kurtoses": [
+            45.3,
+            39.17,
+            45.08,
+            50.47,
+            38.59,
+            37.19,
+            48.26,
+            50.5,
+            34.62
+          ],
+          "window_neds": [
+            0.105,
+            0.125,
+            0.123,
+            0.107,
+            0.152,
+            0.146,
+            0.132,
+            0.132,
+            0.15
+          ],
+          "median_kurtosis": 45.08,
+          "median_ned": 0.132
+        }
+      },
+      {
+        "gate_id": "T1.10",
+        "title": "Binaural free-field Woodworth ITD (0\u00b0..180\u00b0) & monotonic octave ILD",
+        "passed": false,
+        "metric_summary": "max ITD err = 0.253 ms (90\u00b0: sim 0.908 vs ref 0.656 ms), ILD@90\u00b0 4k=10.37 dB",
+        "threshold_summary": "max ITD err <= 0.060 ms vs Woodworth, monotonic ILD >= 8 dB at 4 kHz",
+        "details": {
+          "itd_sim_ms": {
+            "0": 0.0,
+            "15": 0.203,
+            "30": 0.401,
+            "45": 0.574,
+            "60": 0.719,
+            "75": 0.815,
+            "90": 0.908,
+            "120": 0.719,
+            "150": 0.401,
+            "180": 0.0
+          },
+          "itd_woodworth_ms": {
+            "0": 0.0,
+            "15": 0.133,
+            "30": 0.261,
+            "45": 0.381,
+            "60": 0.488,
+            "75": 0.58,
+            "90": 0.656,
+            "120": 0.488,
+            "150": 0.261,
+            "180": 0.0
+          },
+          "itd_abs_err_ms": {
+            "0": 0.0,
+            "15": 0.07,
+            "30": 0.14,
+            "45": 0.193,
+            "60": 0.23,
+            "75": 0.235,
+            "90": 0.253,
+            "120": 0.23,
+            "150": 0.14,
+            "180": 0.0
+          },
+          "ild_90deg_db": {
+            "125": 1.79,
+            "250": 2.4,
+            "500": 3.44,
+            "1000": 5.31,
+            "2000": 7.82,
+            "4000": 10.37
+          }
+        }
+      },
+      {
+        "gate_id": "T1.11",
+        "title": "Binaural diffuse-field interaural coherence sinc(k\u00b7d) across octaves",
+        "passed": false,
+        "metric_summary": "coherence: 125Hz=+0.62, 250Hz=+0.25, 2kHz=-0.08, 4kHz=+0.01",
+        "threshold_summary": "125 Hz >= 0.70, 250 Hz >= 0.45, |2\u20134 kHz| <= 0.30",
+        "details": {
+          "zero_lag_interaural_coherence_late": {
+            "125": 0.618,
+            "250": 0.246,
+            "500": 0.089,
+            "1000": -0.053,
+            "2000": -0.078,
+            "4000": 0.007
+          }
+        }
+      },
+      {
+        "gate_id": "T1.12",
+        "title": "Internal AcousticMetrics EDT pre-delay invariance & MeshSimplifier fidelity",
+        "passed": false,
+        "metric_summary": "internal EDT=1.84s vs ISO=1.68s (9.8% err); simplifier T20 drift=1.5%",
+        "threshold_summary": "EDT pre-delay error <= 8%, simplifier T20 drift <= 5%",
+        "details": {
+          "off": {
+            "internal_EDT_s": 1.845,
+            "iso3382_EDT_s": 1.681,
+            "internal_T20_s": 1.648
+          },
+          "on": {
+            "internal_EDT_s": 1.708,
+            "iso3382_EDT_s": 1.554,
+            "internal_T20_s": 1.673
+          },
+          "edt_rel_err": 0.098,
+          "simplifier_t20_rel_drift": 0.015
+        }
+      }
+    ]
+  },
+  "tier2": {
+    "seiche": "03353f5 + uncommitted src changes",
+    "scenes": {
+      "CR2": {
+        "default, fitted": {
+          "T20": 1.4443210226794878,
+          "T30": 2.3746788434050727,
+          "EDT": 3.4540660265393694,
+          "C50": 1.6073784220815002,
+          "C80": 1.459681635730064,
+          "D50": 1.5517384800237386,
+          "Ts": 2.3030803338890222,
+          "relative_level_rms_db": 0.3652003856366869,
+          "spectral_rms_63_16k_db": 4.409,
+          "spectral_rms_125_4k_db": 3.194,
+          "tail_kurtosis": 4.38,
+          "tail_ned": 0.874,
+          "t30_over_t20_1k": 0.882
+        },
+        "hq, fitted": {
+          "T20": 1.4593979416711758,
+          "T30": 2.369094399659111,
+          "EDT": 2.988940979678299,
+          "C50": 1.579569104766709,
+          "C80": 1.3020702062712621,
+          "D50": 1.526986622619254,
+          "Ts": 2.0885798971795944,
+          "relative_level_rms_db": 0.359987932545027,
+          "spectral_rms_63_16k_db": 4.503,
+          "spectral_rms_125_4k_db": 3.325,
+          "tail_kurtosis": 3.14,
+          "tail_ned": 0.99,
+          "t30_over_t20_1k": 0.875,
+          "drift_vs_default_jnd": {
+            "T20": 0.32,
+            "EDT": 0.87,
+            "C80": 0.37,
+            "D50": 0.25,
+            "Ts": 0.4
+          }
+        },
+        "default, initial": {
+          "T20": 2.9734671936706385,
+          "T30": 3.2911564335771253,
+          "EDT": 4.861630919223028,
+          "C50": 1.4182810471974305,
+          "C80": 1.4827367422243551,
+          "D50": 1.3581249748547695,
+          "Ts": 2.762627454490916,
+          "relative_level_rms_db": 0.34549149653053074,
+          "spectral_rms_63_16k_db": 4.789,
+          "spectral_rms_125_4k_db": 3.72,
+          "tail_kurtosis": 4.43,
+          "tail_ned": 0.876,
+          "t30_over_t20_1k": 0.922
+        },
+        "hq, initial": {
+          "T20": 2.7939329267688833,
+          "T30": 3.27600880512704,
+          "EDT": 4.024478855248519,
+          "C50": 1.5346349834085824,
+          "C80": 1.551032840820574,
+          "D50": 1.476463332006454,
+          "Ts": 2.4973511779598745,
+          "relative_level_rms_db": 0.3415194429830486,
+          "spectral_rms_63_16k_db": 5.114,
+          "spectral_rms_125_4k_db": 3.852,
+          "tail_kurtosis": 3.18,
+          "tail_ned": 0.992,
+          "t30_over_t20_1k": 0.917,
+          "drift_vs_default_jnd": {
+            "T20": 0.35,
+            "EDT": 0.79,
+            "C80": 0.4,
+            "D50": 0.22,
+            "Ts": 0.45
+          }
+        }
+      },
+      "CR3": {
+        "default, fitted": {
+          "T20": 5.282460652295793,
+          "T30": 5.5392739183216095,
+          "EDT": 3.4308572789564873,
+          "C50": 1.002121026129575,
+          "C80": 0.9027917329260235,
+          "D50": 1.0510625047387492,
+          "Ts": 1.4954577674648266,
+          "relative_level_rms_db": 0.8069741460403417,
+          "spectral_rms_63_16k_db": 4.183,
+          "spectral_rms_125_4k_db": 2.369,
+          "tail_kurtosis": 55.11,
+          "tail_ned": 0.208,
+          "t30_over_t20_1k": 1.024
+        },
+        "hq, fitted": {
+          "T20": 5.249156098265971,
+          "T30": 5.372232064635766,
+          "EDT": 8.00722847991407,
+          "C50": 1.6174166944302504,
+          "C80": 2.1355558565376698,
+          "D50": 1.7041502440132428,
+          "Ts": 3.392023114535748,
+          "relative_level_rms_db": 0.989497327388065,
+          "spectral_rms_63_16k_db": 4.269,
+          "spectral_rms_125_4k_db": 2.238,
+          "tail_kurtosis": 7.22,
+          "tail_ned": 0.732,
+          "t30_over_t20_1k": 1.02,
+          "drift_vs_default_jnd": {
+            "T20": 0.33,
+            "EDT": 3.92,
+            "C80": 1.26,
+            "D50": 0.75,
+            "Ts": 1.9
+          }
+        },
+        "default, initial": {
+          "T20": 9.874730026474671,
+          "T30": 10.383534452577944,
+          "EDT": 6.63712077165093,
+          "C50": 1.3551206870431713,
+          "C80": 1.3566816624133888,
+          "D50": 1.3536968669874045,
+          "Ts": 3.035431723244431,
+          "relative_level_rms_db": 0.7704682739051506,
+          "spectral_rms_63_16k_db": 4.357,
+          "spectral_rms_125_4k_db": 2.404,
+          "tail_kurtosis": 31.35,
+          "tail_ned": 0.425,
+          "t30_over_t20_1k": 1.04
+        },
+        "hq, initial": {
+          "T20": 9.945730764120745,
+          "T30": 10.029873105970205,
+          "EDT": 10.656936763094054,
+          "C50": 2.1662400500092462,
+          "C80": 2.6480740834495147,
+          "D50": 2.0977393193326037,
+          "Ts": 5.235051139690631,
+          "relative_level_rms_db": 0.9465528475041343,
+          "spectral_rms_63_16k_db": 4.475,
+          "spectral_rms_125_4k_db": 2.293,
+          "tail_kurtosis": 5.4,
+          "tail_ned": 0.839,
+          "t30_over_t20_1k": 1.045,
+          "drift_vs_default_jnd": {
+            "T20": 0.52,
+            "EDT": 3.09,
+            "C80": 1.31,
+            "D50": 0.81,
+            "Ts": 2.2
+          }
+        }
+      },
+      "CR4": {
+        "default, fitted": {
+          "T20": 5.2247688816871,
+          "T30": 5.091450479327533,
+          "EDT": 4.193440778502721,
+          "C50": 1.1461743513977372,
+          "C80": 1.6187834300958868,
+          "D50": 1.1248875058615115,
+          "Ts": 3.2553969614685916,
+          "relative_level_rms_db": 1.1433057192000577,
+          "spectral_rms_63_16k_db": 3.539,
+          "spectral_rms_125_4k_db": 2.626,
+          "tail_kurtosis": 91.53,
+          "tail_ned": 0.11,
+          "t30_over_t20_1k": 0.987
+        },
+        "hq, fitted": {
+          "T20": 4.416647304257929,
+          "T30": 4.290542129501776,
+          "EDT": 8.346564304038738,
+          "C50": 0.8142633617438614,
+          "C80": 1.8054008967037944,
+          "D50": 0.8505930916586708,
+          "Ts": 5.287091955068561,
+          "relative_level_rms_db": 1.1001624627573463,
+          "spectral_rms_63_16k_db": 3.599,
+          "spectral_rms_125_4k_db": 2.52,
+          "tail_kurtosis": 7.99,
+          "tail_ned": 0.683,
+          "t30_over_t20_1k": 1.002,
+          "drift_vs_default_jnd": {
+            "T20": 0.66,
+            "EDT": 3.42,
+            "C80": 0.58,
+            "D50": 0.45,
+            "Ts": 2.03
+          }
+        },
+        "default, initial": {
+          "T20": 3.8811819383402466,
+          "T30": 4.209059975331934,
+          "EDT": 2.0795456243597545,
+          "C50": 0.91244334781479,
+          "C80": 1.0963594920181847,
+          "D50": 0.9073986004924937,
+          "Ts": 1.945835478344761,
+          "relative_level_rms_db": 1.0190542413013668,
+          "spectral_rms_63_16k_db": 3.726,
+          "spectral_rms_125_4k_db": 2.481,
+          "tail_kurtosis": 63.55,
+          "tail_ned": 0.212,
+          "t30_over_t20_1k": 1.016
+        },
+        "hq, initial": {
+          "T20": 3.2402643823632986,
+          "T30": 3.5612821989448435,
+          "EDT": 6.142956530770078,
+          "C50": 0.8341700350209788,
+          "C80": 0.9994730228419044,
+          "D50": 0.8972996979658823,
+          "Ts": 3.322293995462392,
+          "relative_level_rms_db": 0.9197584971381362,
+          "spectral_rms_63_16k_db": 3.828,
+          "spectral_rms_125_4k_db": 2.372,
+          "tail_kurtosis": 6.62,
+          "tail_ned": 0.745,
+          "t30_over_t20_1k": 1.014,
+          "drift_vs_default_jnd": {
+            "T20": 0.73,
+            "EDT": 4.12,
+            "C80": 0.44,
+            "D50": 0.52,
+            "Ts": 1.73
+          }
+        }
+      }
+    }
+  },
+  "tier3": {
+    "seiche": "03353f5 + uncommitted src changes",
+    "scenes": {
+      "CR2": {
+        "default": {
+          "runtime_s": null,
+          "itd_rmse_ms": 0.078,
+          "ild_rmse_db": 2.69,
+          "iacc_early_mae": 0.1,
+          "iacc_late_mae": 0.074,
+          "coherence_late_lowfreq_mae": 0.393,
+          "coherence_late_by_band": [
+            0.501,
+            0.164,
+            0.01,
+            -0.009,
+            0.007,
+            0.005
+          ],
+          "measured_coherence_late_by_band": [
+            0.895,
+            0.555,
+            -0.022,
+            0.003,
+            -0.004,
+            -0.006
+          ],
+          "spectral_rms_63_16k_db": 1.87,
+          "string_bark_rms_db": 3.329,
+          "string_mrstft_db": 8.276,
+          "noise_bark_rms_db": 2.387,
+          "noise_mrstft_db": 10.465
+        },
+        "hq": {
+          "runtime_s": null,
+          "itd_rmse_ms": 0.077,
+          "ild_rmse_db": 2.65,
+          "iacc_early_mae": 0.124,
+          "iacc_late_mae": 0.219,
+          "coherence_late_lowfreq_mae": 0.072,
+          "coherence_late_by_band": [
+            0.883,
+            0.687,
+            0.272,
+            0.05,
+            0.008,
+            -0.007
+          ],
+          "measured_coherence_late_by_band": [
+            0.895,
+            0.555,
+            -0.022,
+            0.003,
+            -0.004,
+            -0.006
+          ],
+          "spectral_rms_63_16k_db": 2.61,
+          "string_bark_rms_db": 2.562,
+          "string_mrstft_db": 7.992,
+          "noise_bark_rms_db": 2.378,
+          "noise_mrstft_db": 10.492
+        }
+      },
+      "CR3": {
+        "default": {
+          "runtime_s": null,
+          "itd_rmse_ms": 0.084,
+          "ild_rmse_db": 2.75,
+          "iacc_early_mae": 0.182,
+          "iacc_late_mae": 0.23,
+          "coherence_late_lowfreq_mae": 0.761,
+          "coherence_late_by_band": [
+            0.053,
+            0.048,
+            0.045,
+            0.013,
+            0.009,
+            0.019
+          ],
+          "measured_coherence_late_by_band": [
+            0.932,
+            0.69,
+            0.045,
+            -0.023,
+            0.011,
+            0.012
+          ],
+          "spectral_rms_63_16k_db": 4.22,
+          "string_bark_rms_db": 6.007,
+          "string_mrstft_db": 8.818,
+          "noise_bark_rms_db": 4.15,
+          "noise_mrstft_db": 9.571
+        },
+        "hq": {
+          "runtime_s": null,
+          "itd_rmse_ms": 0.084,
+          "ild_rmse_db": 2.84,
+          "iacc_early_mae": 0.113,
+          "iacc_late_mae": 0.119,
+          "coherence_late_lowfreq_mae": 0.544,
+          "coherence_late_by_band": [
+            0.419,
+            0.115,
+            -0.005,
+            -0.001,
+            -0.003,
+            0.005
+          ],
+          "measured_coherence_late_by_band": [
+            0.932,
+            0.69,
+            0.045,
+            -0.023,
+            0.011,
+            0.012
+          ],
+          "spectral_rms_63_16k_db": 4.28,
+          "string_bark_rms_db": 5.177,
+          "string_mrstft_db": 8.76,
+          "noise_bark_rms_db": 4.401,
+          "noise_mrstft_db": 9.698
+        }
+      },
+      "CR4": {
+        "default": {
+          "runtime_s": null,
+          "itd_rmse_ms": 0.076,
+          "ild_rmse_db": 2.59,
+          "iacc_early_mae": 0.242,
+          "iacc_late_mae": 0.262,
+          "coherence_late_lowfreq_mae": 0.677,
+          "coherence_late_by_band": [
+            0.118,
+            0.127,
+            0.06,
+            0.021,
+            0.018,
+            0.019
+          ],
+          "measured_coherence_late_by_band": [
+            0.912,
+            0.687,
+            0.206,
+            0.103,
+            0.004,
+            0.031
+          ],
+          "spectral_rms_63_16k_db": 2.78,
+          "string_bark_rms_db": 4.096,
+          "string_mrstft_db": 8.833,
+          "noise_bark_rms_db": 3.27,
+          "noise_mrstft_db": 10.735
+        },
+        "hq": {
+          "runtime_s": null,
+          "itd_rmse_ms": 0.075,
+          "ild_rmse_db": 2.52,
+          "iacc_early_mae": 0.163,
+          "iacc_late_mae": 0.237,
+          "coherence_late_lowfreq_mae": 0.73,
+          "coherence_late_by_band": [
+            0.166,
+            -0.026,
+            -0.003,
+            -0.003,
+            0.003,
+            -0.004
+          ],
+          "measured_coherence_late_by_band": [
+            0.912,
+            0.687,
+            0.206,
+            0.103,
+            0.004,
+            0.031
+          ],
+          "spectral_rms_63_16k_db": 2.98,
+          "string_bark_rms_db": 4.237,
+          "string_mrstft_db": 9.046,
+          "noise_bark_rms_db": 3.493,
+          "noise_mrstft_db": 11.35
+        }
+      }
+    }
+  }
+}

@@ -4,6 +4,7 @@
 #include "Viewport3D.h"
 #include "RayPicking.h"
 #include "GLHeaders.h"
+#include "utils/ResourcePath.h"
 
 #include <QPainter>
 #include <QSettings>
@@ -27,13 +28,18 @@ Viewport3D::Viewport3D(QWidget* parent)
     setFocusPolicy(Qt::StrongFocus);
     setMinimumSize(200, 200);
     setAcceptDrops(true);
+    // Keep repainting (vsync-paced) while a move key is held
+    connect(this, &QOpenGLWidget::frameSwapped, this, [this]() {
+        if (!heldMoveKeys_.empty()) update();
+    });
     applyDisplaySettings();
 }
 
 void Viewport3D::applyDisplaySettings() {
     QSettings s("Seiche", "Seiche");
     gridVisible_       = s.value("display/gridVisible", true).toBool();
-    gridSpacing_       = static_cast<float>(s.value("display/gridSpacing", 1.0).toDouble());
+    gridSpacing_       = std::max(0.01f, static_cast<float>(s.value("display/gridSpacing", 1.0).toDouble()));
+    if (!std::isfinite(gridSpacing_)) gridSpacing_ = 1.0f;
     transparencyAlpha_ = static_cast<float>(s.value("display/transparencyAlpha", 0.55).toDouble());
     markerSize_        = s.value("display/markerSize", 15).toInt();
     texturesEnabled_   = s.value("display/texturesEnabled", true).toBool();
@@ -71,6 +77,7 @@ bool Viewport3D::loadModel(const QString& filepath) {
 
     clearFullSelection();
     placedPoints_.clear();
+    movingPointIndex_ = -1;
     nextPointColorIndex_ = 0;
 
     camera_.setTarget(Vec3f::Zero());
@@ -89,20 +96,19 @@ bool Viewport3D::loadModel(const QString& filepath) {
 
 void Viewport3D::autoNormalizeScale() {
     float orig = mesh_.diagonalSize();
-    float factor;
     constexpr float TARGET_SIZE = 6.0f;
 
-    if (orig > 1000.0f)
-        factor = 1.0f / 700.0f;
-    else if (orig < 1.0f)
-        factor = TARGET_SIZE / orig;
-    else
-        factor = TARGET_SIZE / orig;
+    if (!std::isfinite(orig) || orig <= 1e-6f) {
+        setScaleFactor(1.0f);
+        return;
+    }
 
+    float factor = (orig > 1000.0f) ? (1.0f / 700.0f) : (TARGET_SIZE / orig);
     setScaleFactor(factor);
 }
 
 void Viewport3D::setScaleFactor(float factor) {
+    if (!std::isfinite(factor) || factor <= 0.0f) return;
     scaleFactor_ = factor;
     float scaledSize = mesh_.diagonalSize() * factor;
     camera_.setDistance(2.5f * scaledSize);
@@ -113,12 +119,13 @@ void Viewport3D::setScaleFactor(float factor) {
 }
 
 void Viewport3D::updateProjection() {
+    if (!isValid() || height() <= 0) return;
     makeCurrent();
     float nearPlane = 0.1f;
     float farPlane  = std::max(100.0f, camera_.maxDistance() * 10.0f);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    float aspect = width() > 0 ? static_cast<float>(width()) / height() : 1.0f;
+    float aspect = static_cast<float>(width()) / height();
     gluPerspective(45.0, aspect, nearPlane, farPlane);
     glMatrixMode(GL_MODELVIEW);
     doneCurrent();
@@ -166,14 +173,18 @@ void Viewport3D::adjustActivePointDistance(float delta) {
 void Viewport3D::setActivePointType(const std::string& type) {
     if (activePointIndex_ >= 0 && activePointIndex_ < static_cast<int>(placedPoints_.size())) {
         placedPoints_[activePointIndex_].pointType = type;
+        notifyPlacedPointsChanged();
         update();
     }
 }
 
 void Viewport3D::removeActivePoint() {
     if (activePointIndex_ >= 0 && activePointIndex_ < static_cast<int>(placedPoints_.size())) {
-        placedPoints_.erase(placedPoints_.begin() + activePointIndex_);
+        const int removed = activePointIndex_;
+        placedPoints_.erase(placedPoints_.begin() + removed);
         activePointIndex_ = -1;
+        movingPointIndex_ = -1;
+        selectedPointIndices_.clear();
         notifyPlacedPointsChanged();
         emit pointDeselected();
         update();
@@ -213,9 +224,16 @@ void Viewport3D::selectPoint(int index) {
     update();
 }
 
+void Viewport3D::resetCamera() {
+    if (!hasModel()) return;
+    camera_.reset(getRealWorldSize());
+    update();
+}
+
 void Viewport3D::clearPlacedPoints() {
     placedPoints_.clear();
     activePointIndex_ = -1;
+    movingPointIndex_ = -1;
     nextPointColorIndex_ = 0;
     selectedPointIndices_.clear();
     emit pointDeselected();
@@ -225,6 +243,7 @@ void Viewport3D::clearPlacedPoints() {
 
 void Viewport3D::restorePlacedPoints(const std::vector<PlacedPoint>& points) {
     placedPoints_ = points;
+    movingPointIndex_ = -1;
     nextPointColorIndex_ = static_cast<int>(points.size());
     clearFullSelection();
     notifyPlacedPointsChanged();
@@ -314,16 +333,22 @@ void Viewport3D::assignMaterial(int surfIdx, const Material& material) {
         };
 
         if (!material.texturePath.empty()) {
-            makeCurrent();
-            GLuint texId = textureManager_.getOrLoad(QString::fromStdString(material.texturePath));
-            if (texId != 0) {
-                surfaceTextureIds_[surfIdx] = texId;
-                surfaceTextured_[surfIdx] = true;
+            const QString resolvedTex = resolveMaterialTexturePath(QString::fromStdString(material.texturePath));
+            if (isValid()) {
+                makeCurrent();
+                GLuint texId = textureManager_.getOrLoad(resolvedTex);
+                if (texId != 0) {
+                    surfaceTextureIds_[surfIdx] = texId;
+                    surfaceTextured_[surfIdx] = true;
+                } else {
+                    surfaceTextureIds_[surfIdx] = 0;
+                    surfaceTextured_[surfIdx] = false;
+                }
+                doneCurrent();
             } else {
                 surfaceTextureIds_[surfIdx] = 0;
                 surfaceTextured_[surfIdx] = false;
             }
-            doneCurrent();
         } else {
             surfaceTextureIds_[surfIdx] = 0;
             surfaceTextured_[surfIdx] = false;
@@ -438,7 +463,8 @@ Viewport3D::getSourcesAndListeners(const std::string& audioFile) const {
     return {sources, listeners};
 }
 
-std::vector<Viewport3D::WallInfo> Viewport3D::getWallsForAcoustic() const {
+std::vector<Viewport3D::WallInfo> Viewport3D::getWallsForAcoustic(float unassignedSurfaceAbsorption,
+                                                                   float unassignedSurfaceScattering) const {
     std::vector<WallInfo> walls;
     for (int si = 0; si < static_cast<int>(surfaces_.size()); ++si) {
         WallInfo wi;
@@ -446,6 +472,9 @@ std::vector<Viewport3D::WallInfo> Viewport3D::getWallsForAcoustic() const {
         if (si < static_cast<int>(surfaceMaterials_.size()) && surfaceMaterials_[si].has_value()) {
             wi.absorption = surfaceMaterials_[si]->absorption;
             wi.scattering = surfaceMaterials_[si]->scattering;
+        } else {
+            wi.absorption.fill(unassignedSurfaceAbsorption);
+            wi.scattering = unassignedSurfaceScattering;
         }
         walls.push_back(std::move(wi));
     }
@@ -481,6 +510,8 @@ void Viewport3D::resizeGL(int w, int h) {
 }
 
 void Viewport3D::paintGL() {
+    if (!heldMoveKeys_.empty()) stepKeyMovement();
+
     glUseProgram(0); // the grid legend's QPainter may leave a shader bound; fixed-function below
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
@@ -566,8 +597,16 @@ void Viewport3D::drawMeasurementGrid() {
     float cy = (mn.y() + mx.y()) * 0.5f;
     float extent = std::max(mx.x() - mn.x(), mx.y() - mn.y()) * 0.75f;
 
+    if (gridSpacing_ <= 0.0f || scaleFactor_ <= 0.0f || !std::isfinite(gridSpacing_) || !std::isfinite(scaleFactor_)) {
+        glPopMatrix();
+        glDisable(GL_BLEND);
+        return;
+    }
     float meterInOrigUnits = gridSpacing_ / scaleFactor_;
     float minorSpacing = meterInOrigUnits;
+    while (minorSpacing > 0.0f && extent / minorSpacing > 250.0f) {
+        minorSpacing *= 2.0f;
+    }
     int numLines = static_cast<int>(extent / minorSpacing) + 1;
 
     glDisable(GL_LIGHTING);
@@ -617,11 +656,10 @@ void Viewport3D::drawModel() {
 
     // One batch per surface; textured surfaces use their own texture or the global one.
     for (int si = 0; si < static_cast<int>(surfaces_.size()); ++si) {
-        const bool textured = texturesEnabled_ && surfaceTextured_[si];
+        GLuint texId = (si < static_cast<int>(surfaceTextureIds_.size()) && surfaceTextureIds_[si] != 0)
+                       ? surfaceTextureIds_[si] : textureId_;
+        const bool textured = texturesEnabled_ && surfaceTextured_[si] && texId != 0;
         if (textured) {
-            GLuint texId = (si < static_cast<int>(surfaceTextureIds_.size()) && surfaceTextureIds_[si] != 0)
-                           ? surfaceTextureIds_[si] : textureId_;
-            if (texId == 0) continue;
             glEnable(GL_TEXTURE_2D);
             glBindTexture(GL_TEXTURE_2D, texId);
             glColor4f(1.0f, 1.0f, 1.0f, alpha);
@@ -823,12 +861,16 @@ std::pair<Vec3f, Vec3f> Viewport3D::getRayFromMouse(const QPoint& pos) {
     double mx = pos.x() * dpr;
     double my = viewport[3] - pos.y() * dpr;
 
-    GLdouble nx, ny, nz, fx, fy, fz;
-    gluUnProject(mx, my, 0.0, modelview, projection, viewport, &nx, &ny, &nz);
-    gluUnProject(mx, my, 1.0, modelview, projection, viewport, &fx, &fy, &fz);
+    GLdouble nx = 0.0, ny = 0.0, nz = 0.0, fx = 0.0, fy = 0.0, fz = 0.0;
+    const GLint ok1 = gluUnProject(mx, my, 0.0, modelview, projection, viewport, &nx, &ny, &nz);
+    const GLint ok2 = gluUnProject(mx, my, 1.0, modelview, projection, viewport, &fx, &fy, &fz);
+    if (ok1 != GL_TRUE || ok2 != GL_TRUE)
+        return {Vec3f::Zero(), Vec3f(0.0f, 0.0f, -1.0f)};
 
-    Vec3f origin(nx, ny, nz);
-    Vec3f dir = Vec3f(fx - nx, fy - ny, fz - nz).normalized();
+    Vec3f origin(static_cast<float>(nx), static_cast<float>(ny), static_cast<float>(nz));
+    Vec3f diff(static_cast<float>(fx - nx), static_cast<float>(fy - ny), static_cast<float>(fz - nz));
+    float len = diff.norm();
+    Vec3f dir = (len > 1e-12f) ? (diff / len) : Vec3f(0.0f, 0.0f, -1.0f);
     return {origin, dir};
 }
 
@@ -970,7 +1012,7 @@ void Viewport3D::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         mouseDown_ = false;
 
-        if (moveMode_ && movingPointIndex_ >= 0) {
+        if (moveMode_ && movingPointIndex_ >= 0 && movingPointIndex_ < static_cast<int>(placedPoints_.size())) {
             PlacedPoint newState = placedPoints_[movingPointIndex_];
             if (moveOriginal_.surfacePoint != newState.surfacePoint ||
                 moveOriginal_.normal != newState.normal) {
@@ -980,6 +1022,7 @@ void Viewport3D::mouseReleaseEvent(QMouseEvent* event) {
             QOpenGLWidget::mouseReleaseEvent(event);
             return;
         }
+        movingPointIndex_ = -1;
 
         QPoint delta = event->pos() - mouseDownPos_;
         float dragDist = std::sqrt(delta.x() * delta.x() + delta.y() * delta.y());
@@ -1017,7 +1060,7 @@ void Viewport3D::mouseReleaseEvent(QMouseEvent* event) {
 
 void Viewport3D::mouseMoveEvent(QMouseEvent* event) {
     if (mouseDown_) {
-        if (moveMode_ && movingPointIndex_ >= 0) {
+        if (moveMode_ && movingPointIndex_ >= 0 && movingPointIndex_ < static_cast<int>(placedPoints_.size())) {
             auto result = getIntersectionPoint(event->pos());
             if (result) {
                 placedPoints_[movingPointIndex_].surfacePoint = result->point;
@@ -1036,40 +1079,97 @@ void Viewport3D::mouseMoveEvent(QMouseEvent* event) {
 
 void Viewport3D::wheelEvent(QWheelEvent* event) {
     float delta = event->angleDelta().y() / 120.0f;
+    if (!hasModel() || delta == 0.0f) {
+        QOpenGLWidget::wheelEvent(event);
+        return;
+    }
 
     if (placementMode_ && activePointIndex_ >= 0) {
         adjustActivePointDistance(delta > 0 ? 0.1f : -0.1f);
     } else {
-        // Zoom toward the surface under the cursor: shift the target by the same
-        // fraction the distance changed, so that point stays put on screen.
-        auto hit = getIntersectionPoint(event->position().toPoint());
-        float oldDist = camera_.distance();
-        camera_.zoom(delta, getRealWorldSize());
-        if (hit && oldDist > 0.0f) {
-            Vec3f p = (hit->point - modelCenter_) * scaleFactor_;
-            Vec3f t = camera_.target();
-            camera_.setTarget(t + (p - t) * (1.0f - camera_.distance() / oldDist));
-        }
+        // Zoom toward the surface under the cursor
+        std::optional<Vec3f> focus;
+        if (auto hit = getIntersectionPoint(event->position().toPoint()))
+            focus = (hit->point - modelCenter_) * scaleFactor_;
+        camera_.zoom(delta, getRealWorldSize(), focus);
     }
     update();
     QOpenGLWidget::wheelEvent(event);
 }
 
+static bool isMoveKey(int key) {
+    switch (key) {
+    case Qt::Key_W: case Qt::Key_Up:
+    case Qt::Key_S: case Qt::Key_Down:
+    case Qt::Key_A: case Qt::Key_Left:
+    case Qt::Key_D: case Qt::Key_Right:
+    case Qt::Key_J: case Qt::Key_K:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void Viewport3D::stepKeyMovement() {
+    // Clamp so a stalled frame doesn't make the camera jump
+    const float dt = std::min(moveClock_.restart() / 1000.0f, 0.1f);
+    float right = 0.0f, forward = 0.0f, zoomIn = 0.0f;
+    for (int key : heldMoveKeys_) {
+        switch (key) {
+        case Qt::Key_W: case Qt::Key_Up:    forward += 1.0f; break;
+        case Qt::Key_S: case Qt::Key_Down:  forward -= 1.0f; break;
+        case Qt::Key_A: case Qt::Key_Left:  right -= 1.0f;   break;
+        case Qt::Key_D: case Qt::Key_Right: right += 1.0f;   break;
+        case Qt::Key_J:                     zoomIn += 1.0f;  break;
+        case Qt::Key_K:                     zoomIn -= 1.0f;  break;
+        }
+    }
+    const float step = 1.0f * camera_.distance() * dt;  // one camera distance per second
+    camera_.pan(right * step, forward * step);
+    // Toward the view center; 10 wheel notches per second
+    if (zoomIn != 0.0f) camera_.zoom(zoomIn * 10.0f * dt, getRealWorldSize());
+}
+
+void Viewport3D::keyReleaseEvent(QKeyEvent* event) {
+    if (isMoveKey(event->key()) && !event->isAutoRepeat()) {
+        heldMoveKeys_.erase(event->key());
+    }
+    QOpenGLWidget::keyReleaseEvent(event);
+}
+
+void Viewport3D::focusOutEvent(QFocusEvent* event) {
+    // A key released while unfocused never sends a release event here
+    heldMoveKeys_.clear();
+    QOpenGLWidget::focusOutEvent(event);
+}
+
 void Viewport3D::keyPressEvent(QKeyEvent* event) {
-    const float panStep = 0.05f * camera_.distance();
+    if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
+        QOpenGLWidget::keyPressEvent(event);
+        return;
+    }
+    if (isMoveKey(event->key())) {
+        if (!hasModel()) {
+            QOpenGLWidget::keyPressEvent(event);
+            return;
+        }
+        if (!event->isAutoRepeat()) {
+            if (heldMoveKeys_.empty()) {
+                moveClock_.start();
+                update();
+            }
+            heldMoveKeys_.insert(event->key());
+        }
+        QOpenGLWidget::keyPressEvent(event);
+        return;
+    }
     switch (event->key()) {
-    case Qt::Key_W: case Qt::Key_Up:    camera_.pan(0, panStep);  update(); break;
-    case Qt::Key_S: case Qt::Key_Down:  camera_.pan(0, -panStep); update(); break;
-    case Qt::Key_A: case Qt::Key_Left:  camera_.pan(-panStep, 0); update(); break;
-    case Qt::Key_D: case Qt::Key_Right: camera_.pan(panStep, 0);  update(); break;
     case Qt::Key_T:
         transparentMode_ = !transparentMode_;
         update();
         break;
     case Qt::Key_R:
-        surfaceColors_.assign(surfaces_.size(), defaultSurfaceColor_);
-        surfaceTextured_.assign(surfaces_.size(), false);
-        update();
+        resetCamera();
         break;
     case Qt::Key_P:
         if (!placementMode_) {
@@ -1088,7 +1188,8 @@ void Viewport3D::keyPressEvent(QKeyEvent* event) {
         if (activePointIndex_ >= 0) removeActivePoint();
         break;
     case Qt::Key_C:
-        clearPlacedPoints();
+        if (event->modifiers() == Qt::NoModifier)
+            clearPlacedPoints();
         break;
     default:
         break;

@@ -13,6 +13,8 @@
 **Seiche** is an open-source application for rendering and analyzing acoustical properties of 3D spaces via meshes. 
 The project is inspired by [pyroomacoustics](https://github.com/LCAV/pyroomacoustics), a library for testing and simulating acoustics algorithms written by Robin Scheibler.
 
+**Website & user guide:** [seicheacoustics.github.io](https://seicheacoustics.github.io)
+
 <p align="center">
   <img width="700" src="assets/seiche-screenshot.png" alt="SeicheAcoustics ">
 </p>
@@ -25,7 +27,7 @@ The project is inspired by [pyroomacoustics](https://github.com/LCAV/pyroomacous
 
 William (Zhiwen) Chen (williamchzw@gmail.com, [LinkedIn](https://www.linkedin.com/in/william-chen-821300149/)), *Co-Founder & Designer*
 
-Evan M. Matthews (evanmm3@illinois.edu, [LinkedIn](https://www.linkedin.com/in/ematth)), *Co-Founder & Progammer*
+Evan M. Matthews (ematth1@outlook.com, [LinkedIn](https://www.linkedin.com/in/ematth)), *Co-Founder & Programmer*
 
 <!------------------------------------------------------------------->
 
@@ -48,9 +50,23 @@ The latest build of Seiche is running on C++17 with Qt6 and Eigen3 dependencies.
 
 ### Distributable
 
+Pre-built packages for every version are on the [Releases](https://github.com/SeicheAcoustics/Seiche/releases/latest) page. Each package includes the `materials/` library.
+
+| Platform | Package | Notes |
+|---|---|---|
+| Windows | `Seiche-<version>-windows.zip` | 64-bit; Qt, MSVC and OpenMP runtimes bundled. Run `Seiche.exe`. |
+| macOS | `Seiche-<version>-macos.zip` | Universal `Seiche.app` (Apple silicon and Intel). |
+| Linux | `Seiche-<version>-linux.tar.gz` | x86-64 binary; requires Qt 6 (with Multimedia) installed on the system. |
+
 ### Self-Compiling
 
+Requirements:
 
+- A C++17 compiler (MSVC, MinGW, Clang or GCC)
+- [Qt 6](https://doc.qt.io/qt-6/qt-online-installation.html) with the **Multimedia** module (the open individual license is enough). CI builds with Qt 6.12.0.
+- CMake ≥ 3.21 and Ninja
+- Eigen3 (downloaded automatically if not installed)
+- Optional: OpenMP for multithreading (on macOS, `brew install libomp`)
 
 1. Clone the repository
 
@@ -58,19 +74,36 @@ The latest build of Seiche is running on C++17 with Qt6 and Eigen3 dependencies.
     $ git clone https://github.com/SeicheAcoustics/Seiche.git
     ```
 
-2. Install [Qt6](https://doc.qt.io/qt-6/qt-online-installation.html) (the open individual license is enough to compile the software). For windows installation, make sure to include the **MinGW** toolchain component under *Qt > Developer and Designer Tools*.
+2. Install Qt 6. For a Windows MinGW build, make sure to include the **MinGW** toolchain component under *Qt > Developer and Designer Tools*; for MSVC, install the `msvc2022_64` Qt kit instead.
 
-3. Compiling the software is done through Cmake/Ninja. The provided scripts are `build_windows.sh` and `build_macos.sh`, respectively, and will require slight tweaks to your respective Qt6 and compiler paths.
+3. Build with the CMake presets, pointing `QT_PREFIX_PATH` at your Qt install:
 
-The version number can be different, although Qt >6 is expected. For MacOS specifically, replace `/mingw_64` with `/macos`.
-Once Cmake has built the Ninja files, follow-up compilations will only need `cmake --build build`.
+    ```bash
+    $ export QT_PREFIX_PATH=~/Qt/6.12.0/macos   # e.g. C:/Qt/6.12.0/msvc2022_64 on Windows
+    $ cmake --preset release
+    $ cmake --build --preset release
+    ```
+
+    Alternatively, the `build_windows.sh` (MinGW) and `build_macos.sh` scripts configure and build into `build/`; they may need slight tweaks to your Qt and compiler paths.
 
 4. Run the `Seiche` executable.
 
 ```bash
-$ ./build/Seiche # windows
+$ ./build/release/Seiche.exe                       # Windows
+$ ./build/release/Seiche.app/Contents/MacOS/Seiche # macOS
+$ ./build/release/Seiche                           # Linux
+```
 
-$ ./build/Contents/MacOS/Seiche # MacOS
+(When using the build scripts, replace `build/release` with `build`.)
+
+### Testing
+
+The test suite uses Qt Test and runs headless:
+
+```bash
+$ cmake --preset test
+$ cmake --build --preset test
+$ ctest --preset test
 ```
 
 ## Command-Line Rendering
@@ -92,9 +125,15 @@ Relative paths inside a `.room` file (mesh, audio) are resolved against the fold
 | `--n-rays <count>` | `10000` | Number of rays (`ray`). |
 | `--scattering <value>` | `0.1` | Scattering coefficient, 0–1 (`ray`). |
 | `--air-absorption <state>` | `on` | `on` or `off`. |
-| `--dg-poly-order <order>` | `3` | DG polynomial order (`dg2d`/`dg3d`). |
+| `--temperature <celsius>` | `20.0` | Air temperature in Celsius (`-40` to `60`). |
+| `--humidity <percent>` | `50.0` | Relative humidity in percent (`1` to `100`). |
+| `--receiver <model>` | `binaural` | Receiver model: `binaural` or `omni`. |
+| `--mesh-simplification <state>` | `on` | Decimate meshes above 500 triangles: `on` or `off`. |
+| `--seed <n>` | *(random)* | Non-negative integer seed for reproducible ray tracing. |
+| `--dg-poly-order <order>` | `3` | DG polynomial order (`dg2d`/`dg3d`, 1–6). |
 | `--dg-max-frequency <hz>` | `1000` | Highest frequency resolved by DG (`dg2d`/`dg3d`). |
 | `--sample-rate <hz>` | `44100` | Output sample rate. |
+| `--list-surfaces <mesh>` | *(none)* | Print a mesh's surfaces (index, OBJ material, triangle count, area) as JSON and exit. |
 
 Progress is printed to stdout, followed by `Output: <dir>` on success. Errors go to stderr with exit code `1`.
 
@@ -109,7 +148,9 @@ DG methods are much slower than `ray` and their cost grows quickly with `--dg-ma
 
 ## Releasing
 
-These scripts create a clean, upload-ready archive in `dist/` containing the app plus `materials/`.
+Pushing a `v*` tag (e.g. `v1.1.0`) makes CI build, test and package Windows, macOS and Linux, then publish them to a GitHub release.
+
+For local packaging, these scripts create a clean, upload-ready archive in `dist/` containing the app plus `materials/`.
 
 ### Windows
 
@@ -135,23 +176,11 @@ Optional clean rebuild:
 $ ./release_macos.sh --fresh
 ```
 
-### Linux
-
-```bash
-$ ./release_linux.sh
-```
-
-Optional clean rebuild:
-
-```bash
-$ ./release_linux.sh --fresh
-```
-
 <!------------------------------------------------------------------->
 
 ## Controls
 
-Check `INSTRUCTIONS.md` for details on how to use the application.
+Check [`INSTRUCTIONS.md`](INSTRUCTIONS.md) or the [online user guide](https://seicheacoustics.github.io/docs.html) for details on how to use the application.
 
 <!------------------------------------------------------------------->
 

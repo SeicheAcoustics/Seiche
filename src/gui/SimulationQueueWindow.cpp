@@ -16,6 +16,10 @@ SimulationQueueWindow::SimulationQueueWindow(SimulationQueue* queue, QWidget* pa
 }
 
 void SimulationQueueWindow::closeEvent(QCloseEvent* event) {
+    if (allowClose_) {
+        event->accept();
+        return;
+    }
     hide();
     event->ignore();
 }

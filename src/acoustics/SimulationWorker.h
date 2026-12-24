@@ -1,12 +1,14 @@
 #pragma once
 
 #include "core/Types.h"
+#include "RenderOptions.h"
 #include "scene/SceneManager.h"
 #include "rendering/Viewport3D.h"
 
 #include <QObject>
 #include <QString>
 #include <atomic>
+#include <optional>
 #include <vector>
 
 namespace prs {
@@ -23,16 +25,23 @@ public:
         Vec3f roomCenter;
         std::vector<Vec3f> modelVertices;
         int sampleRate = DEFAULT_SAMPLE_RATE;
+        bool sampleRateOverridden = false;
         int maxOrder = DEFAULT_MAX_ORDER;
         int nRays = DEFAULT_N_RAYS;
         float scattering = DEFAULT_SCATTERING;
         bool airAbsorption = true;
+        float temperatureC = 20.0f;
+        float humidityPercent = 50.0f;
         std::vector<int> selectedListenerIndices;
         QString outputDir; // if empty, a timestamped subdirectory is created automatically
 
         SimMethod method = SimMethod::RayTracing;
         int dgPolyOrder = 3;
         float dgMaxFrequency = 1000.0f;
+
+        ReceiverModel receiverModel = ReceiverModel::Binaural;
+        bool simplifyDenseMeshes = true;          // decimate meshes above 500 triangles
+        std::optional<uint32_t> rayTracerSeed;    // set for reproducible ray tracing
     };
 
     explicit SimulationWorker(const Params& params, QObject* parent = nullptr);

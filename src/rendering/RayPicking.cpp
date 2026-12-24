@@ -35,6 +35,7 @@ std::optional<float> raySphereIntersect(
 {
     Vec3f oc = rayOrigin - center;
     float a = rayDir.dot(rayDir);
+    if (a < 1e-12f) return std::nullopt;
     float b = 2.0f * oc.dot(rayDir);
     float c = oc.dot(oc) - radius * radius;
     float disc = b * b - 4.0f * a * c;

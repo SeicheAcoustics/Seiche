@@ -3,6 +3,7 @@
 #include <cmath>
 #include <algorithm>
 #include <numeric>
+#include <array>
 
 namespace prs {
 namespace AcousticMetrics {
@@ -41,7 +42,7 @@ std::vector<float> schroederCurveDb(const std::vector<float>& rir) {
 }
 
 static float fitRT(const std::vector<float>& edcDb, int sampleRate,
-                    float startDb, float endDb) {
+                   float startDb, float endDb) {
     if (edcDb.empty() || sampleRate <= 0) return 0.0f;
 
     int startIdx = -1, endIdx = -1;
@@ -80,7 +81,27 @@ static float fitRT(const std::vector<float>& edcDb, int sampleRate,
 }
 
 RTResult computeRT(const std::vector<float>& rir, int sampleRate) {
-    auto edcDb = schroederCurveDb(rir);
+    if (rir.empty() || sampleRate <= 0) return {};
+
+    // ISO 3382-1 direct-sound onset detection (-20 dB relative to peak amplitude)
+    // so propagation pre-delay silence before the direct wave does not bias EDT.
+    float peakAbs = 0.0f;
+    for (float s : rir)
+        peakAbs = std::max(peakAbs, std::abs(s));
+    if (peakAbs < 1e-15f)
+        return {};
+
+    const float onsetThresh = 0.1f * peakAbs; // -20 dB
+    size_t onsetIdx = 0;
+    for (size_t i = 0; i < rir.size(); ++i) {
+        if (std::abs(rir[i]) >= onsetThresh) {
+            onsetIdx = i;
+            break;
+        }
+    }
+
+    std::vector<float> activeRir(rir.begin() + static_cast<std::ptrdiff_t>(onsetIdx), rir.end());
+    auto edcDb = schroederCurveDb(activeRir);
     if (edcDb.empty()) return {};
 
     RTResult result;
@@ -89,6 +110,23 @@ RTResult computeRT(const std::vector<float>& rir, int sampleRate) {
     result.edt = fitRT(edcDb, sampleRate, 0.0f, -10.0f);
     result.valid = (result.t20 > 0.0f || result.t30 > 0.0f);
     return result;
+}
+
+// IEC 61672 frequency weightings (dB) at the octave-band centres in FREQ_BANDS
+using BandWeightsDb = std::array<double, NUM_FREQ_BANDS>;
+static constexpr BandWeightsDb A_WEIGHTING_DB = {-16.1, -8.6, -3.2, 0.0,  1.2,  1.0};
+static constexpr BandWeightsDb B_WEIGHTING_DB = { -4.2, -1.3, -0.3, 0.0, -0.1, -0.7};
+static constexpr BandWeightsDb C_WEIGHTING_DB = { -0.2,  0.0,  0.0, 0.0, -0.2, -0.8};
+
+// Band-mean of weighted energy, matching the band-average convention of the unweighted levels
+static float weightedLevelDb(const std::array<double, NUM_FREQ_BANDS>& energyPerBand,
+                             const BandWeightsDb& weightsDb, double referenceEnergy) {
+    double weightedEnergy = 0.0;
+    for (int b = 0; b < NUM_FREQ_BANDS; ++b)
+        weightedEnergy += energyPerBand[b] * std::pow(10.0, weightsDb[b] / 10.0);
+    weightedEnergy /= NUM_FREQ_BANDS;
+    return (weightedEnergy > referenceEnergy)
+        ? static_cast<float>(10.0 * std::log10(weightedEnergy / referenceEnergy)) : 0.0f;
 }
 
 SPLResult computeSPL(
@@ -103,13 +141,17 @@ SPLResult computeSPL(
 
     double directEnergy = 0.0;
     double reflectedEnergy = 0.0;
+    std::array<double, NUM_FREQ_BANDS> imageEnergyPerBand{};
+    std::array<double, NUM_FREQ_BANDS> rayEnergyPerBand{};
 
     for (const auto& is : imageSources) {
-        double bandAvg = 0.0;
-        for (int b = 0; b < NUM_FREQ_BANDS; ++b)
-            bandAvg += is.attenuation[b];
-        bandAvg /= NUM_FREQ_BANDS;
-        double e = bandAvg * bandAvg;
+        double bandEnergySum = 0.0;
+        for (int b = 0; b < NUM_FREQ_BANDS; ++b) {
+            const double eb = static_cast<double>(is.attenuation[b]) * is.attenuation[b];
+            bandEnergySum += eb;
+            imageEnergyPerBand[b] += eb;
+        }
+        const double e = bandEnergySum / NUM_FREQ_BANDS;
         if (is.order == 0)
             directEnergy += e;
         else
@@ -119,23 +161,29 @@ SPLResult computeSPL(
     double rayEnergy = 0.0;
     for (const auto& rc : rayContributions) {
         double bandAvg = 0.0;
-        for (int b = 0; b < NUM_FREQ_BANDS; ++b)
-            bandAvg += rc.energy[b];
+        for (int b = 0; b < NUM_FREQ_BANDS; ++b) {
+            double e = static_cast<double>(std::max(0.0f, rc.energy[b]));
+            bandAvg += e;
+            rayEnergyPerBand[b] += e;
+        }
         bandAvg /= NUM_FREQ_BANDS;
-        rayEnergy += bandAvg * bandAvg;
+        rayEnergy += bandAvg;
     }
-    if (numRaysEmitted > 0)
-        rayEnergy *= (4.0 * M_PI) / numRaysEmitted;
+    (void)numRaysEmitted;
 
     reflectedEnergy += rayEnergy;
 
-    double volSq = static_cast<double>(sourceVolumeLinear) * sourceVolumeLinear;
+    const float safeVol = std::max(0.0f, sourceVolumeLinear);
+    double volSq = static_cast<double>(safeVol) * safeVol;
     directEnergy *= volSq;
     reflectedEnergy *= volSq;
 
     double totalEnergy = directEnergy + reflectedEnergy;
 
-    // Convert to dB (reference: energy of 1.0 at 1m from a unit source)
+    std::array<double, NUM_FREQ_BANDS> totalEnergyPerBand;
+    for (int b = 0; b < NUM_FREQ_BANDS; ++b)
+        totalEnergyPerBand[b] = (imageEnergyPerBand[b] + rayEnergyPerBand[b]) * volSq;
+
     constexpr double REF_ENERGY = 1e-12;
     result.directSPL    = (directEnergy > REF_ENERGY)
         ? static_cast<float>(10.0 * std::log10(directEnergy / REF_ENERGY)) : 0.0f;
@@ -143,6 +191,9 @@ SPLResult computeSPL(
         ? static_cast<float>(10.0 * std::log10(reflectedEnergy / REF_ENERGY)) : 0.0f;
     result.totalSPL     = (totalEnergy > REF_ENERGY)
         ? static_cast<float>(10.0 * std::log10(totalEnergy / REF_ENERGY)) : 0.0f;
+    result.totalSPL_A_weighted = weightedLevelDb(totalEnergyPerBand, A_WEIGHTING_DB, REF_ENERGY);
+    result.totalSPL_B_weighted = weightedLevelDb(totalEnergyPerBand, B_WEIGHTING_DB, REF_ENERGY);
+    result.totalSPL_C_weighted = weightedLevelDb(totalEnergyPerBand, C_WEIGHTING_DB, REF_ENERGY);
     result.valid = true;
     return result;
 }

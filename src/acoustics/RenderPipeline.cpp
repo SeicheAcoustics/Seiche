@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <cmath>
 
 namespace prs::RenderPipeline {
 
@@ -31,7 +32,7 @@ SimMethod toSimMethod(RenderMethod method) {
     }
 }
 
-std::vector<Viewport3D::WallInfo> buildWalls(const MeshData& mesh, const ProjectData& project) {
+std::vector<Viewport3D::WallInfo> buildWalls(const MeshData& mesh, const ProjectData& project, float fallbackScattering) {
     auto featureEdges = SurfaceGrouper::computeFeatureEdges(mesh, 10.0f);
     auto surfaces = SurfaceGrouper::groupTrianglesIntoSurfaces(mesh, featureEdges);
     std::vector<Viewport3D::WallInfo> walls;
@@ -40,6 +41,7 @@ std::vector<Viewport3D::WallInfo> buildWalls(const MeshData& mesh, const Project
     for (int si = 0; si < static_cast<int>(surfaces.size()); ++si) {
         Viewport3D::WallInfo wi;
         wi.triangleIndices.assign(surfaces[si].begin(), surfaces[si].end());
+        wi.scattering = fallbackScattering;
         if (si < static_cast<int>(project.surfaceMaterials.size()) && project.surfaceMaterials[si].has_value()) {
             wi.absorption = project.surfaceMaterials[si]->absorption;
             wi.scattering = project.surfaceMaterials[si]->scattering;
@@ -97,6 +99,16 @@ bool buildSimulationParams(const QString& projectPath, const ProjectData& projec
             *error = QString("failed to load room mesh: %1").arg(meshPath);
         return false;
     }
+    if (mesh.triangles().empty()) {
+        if (error)
+            *error = QString("room mesh contains no triangles: %1").arg(meshPath);
+        return false;
+    }
+    if (project.scaleFactor <= 0.0f || !std::isfinite(project.scaleFactor)) {
+        if (error)
+            *error = QString("invalid project scale factor: %1").arg(project.scaleFactor);
+        return false;
+    }
 
     params->scene = buildScene(project, projectPath, project.soundSourceFile);
     QStringList missingAudio;
@@ -109,18 +121,24 @@ bool buildSimulationParams(const QString& projectPath, const ProjectData& projec
             *error = QString("source(s) with missing audio file: %1").arg(missingAudio.join(", "));
         return false;
     }
-    params->walls = buildWalls(mesh, project);
+    params->walls = buildWalls(mesh, project, options.scattering);
     params->roomCenter = mesh.center() * project.scaleFactor;
     params->modelVertices = mesh.scaledFlatVertices(project.scaleFactor);
     params->sampleRate = options.sampleRate;
+    params->sampleRateOverridden = options.sampleRateOverridden;
     params->maxOrder = options.maxOrder;
     params->nRays = options.nRays;
     params->scattering = options.scattering;
     params->airAbsorption = options.airAbsorption;
+    params->temperatureC = options.temperatureC;
+    params->humidityPercent = options.humidityPercent;
     params->selectedListenerIndices = selectedListenerIndices;
     params->method = toSimMethod(options.method);
     params->dgPolyOrder = options.dgPolyOrder;
     params->dgMaxFrequency = options.dgMaxFrequency;
+    params->receiverModel = options.receiverModel;
+    params->simplifyDenseMeshes = options.simplifyDenseMeshes;
+    params->rayTracerSeed = options.rayTracerSeed;
     params->outputDir = outputDir;
 
     return true;

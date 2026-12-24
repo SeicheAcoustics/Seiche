@@ -20,6 +20,8 @@ public:
     explicit AudioComparisonDialog(const QString& outputDir, QWidget* parent = nullptr);
     ~AudioComparisonDialog() override;
 
+    void done(int r) override;
+
 private slots:
     void onPlayFile(int row);
     void onStopPlayback();

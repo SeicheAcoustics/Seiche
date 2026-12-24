@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "core/Types.h"
 
 namespace prs {
@@ -11,7 +13,9 @@ public:
     void orbit(float dx, float dy);
     // Moves the look-at target across the ground plane (z-up), relative to the heading.
     void pan(float right, float forward);
-    void zoom(float delta, float modelSize);
+    // Zooms toward focus (or the target when none). Zooming in past the minimum
+    // distance moves the camera forward instead of stopping.
+    void zoom(float delta, float modelSize, const std::optional<Vec3f>& focus = std::nullopt);
     void reset(float modelSize);
 
     void setDistanceLimits(float minDist, float maxDist);

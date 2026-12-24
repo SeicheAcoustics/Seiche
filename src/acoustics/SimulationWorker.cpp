@@ -1,4 +1,6 @@
 #include "SimulationWorker.h"
+#include "AirAbsorption.h"
+#include "BinauralHead.h"
 #include "Wall.h"
 #include "Bvh.h"
 #include "ImageSourceMethod.h"
@@ -22,18 +24,55 @@
 #include <QJsonArray>
 #include <QFile>
 
+#include <algorithm>
+#include <cmath>
 #include <map>
+#include <random>
+#include <set>
+
+namespace {
+
+QString sanitizeFilename(const QString& raw) {
+    QString out;
+    out.reserve(raw.size());
+    for (QChar ch : raw) {
+        if (ch.isLetterOrNumber() || ch == '.' || ch == '_' || ch == '-')
+            out.append(ch);
+        else
+            out.append('_');
+    }
+    while (out.contains(".."))
+        out.replace("..", "_");
+    while (out.startsWith('.'))
+        out.remove(0, 1);
+    if (out.isEmpty())
+        out = "unnamed";
+    return out;
+}
+
+QString uniqueFilename(const QString& baseName, const QString& ext, std::set<QString>& used) {
+    QString candidate = baseName + ext;
+    int suffix = 2;
+    while (used.count(candidate)) {
+        candidate = QString("%1_%2%3").arg(baseName).arg(suffix++).arg(ext);
+    }
+    used.insert(candidate);
+    return candidate;
+}
+
+} // namespace
+#include <tuple>
 
 namespace prs {
 
 namespace {
 
-constexpr float HEAD_RADIUS  = 0.0875f;
-constexpr float EAR_OFFSET   = 0.075f;
+constexpr float HEAD_RADIUS = BinauralHead::HEAD_RADIUS_M;
+constexpr float EAR_OFFSET  = BinauralHead::HEAD_RADIUS_M;
 constexpr int   SIMPLIFICATION_THRESHOLD = 500;
 constexpr float SIMPLIFICATION_TARGET_RATIO = 0.3f;
 
-void earPositions(const Listener* listener, Vec3f& headCenter, Vec3f& leftEar, Vec3f& rightEar) {
+void earPositions(const Listener* listener, Vec3f& headCenter, Vec3f& leftEar, Vec3f& rightEar, Vec3f& rightAxis) {
     if (!listener) return;
     headCenter = listener->position;
     Vec3f forward(1.0f, 0.0f, 0.0f);
@@ -43,69 +82,55 @@ void earPositions(const Listener* listener, Vec3f& headCenter, Vec3f& leftEar, V
             forward = o.normalized();
     }
     Vec3f up(0.0f, 0.0f, 1.0f);
-    Vec3f right = forward.cross(up);
-    if (right.squaredNorm() < 1e-12f)
-        right = Vec3f(0.0f, 1.0f, 0.0f);
+    rightAxis = forward.cross(up);
+    if (rightAxis.squaredNorm() < 1e-12f)
+        rightAxis = Vec3f(0.0f, -1.0f, 0.0f);
     else
-        right.normalize();
-    leftEar  = headCenter - EAR_OFFSET * right;
-    rightEar = headCenter + EAR_OFFSET * right;
+        rightAxis.normalize();
+    leftEar  = headCenter - EAR_OFFSET * rightAxis;
+    rightEar = headCenter + EAR_OFFSET * rightAxis;
 }
 
-std::vector<ImageSource> filterByHeadOcclusion(const std::vector<ImageSource>& sources,
-                                                 const Vec3f& earPos, const Vec3f& headCenter) {
-    std::vector<ImageSource> out;
-    for (const auto& is : sources) {
-        if (!RayPicking::segmentPassesThroughSphere(is.position, earPos, headCenter, HEAD_RADIUS))
-            out.push_back(is);
+// Projects centered image sources onto an ear using Woodworth creeping-wave delay and
+// diffuse-field-equalized Brown & Duda (1998) spherical-head diffraction gain.
+std::vector<ImageSource> projectImageSourcesToEar(
+    const std::vector<ImageSource>& centerSources,
+    const Vec3f& headCenter,
+    const Vec3f& earNormal,
+    float soundSpeed)
+{
+    std::vector<ImageSource> out = centerSources;
+    for (auto& is : out) {
+        Vec3f toSource = is.position - headCenter;
+        float dist = toSource.norm();
+        if (dist <= 1e-5f)
+            continue;
+        const float cosPsi = std::clamp((toSource / dist).dot(earNormal), -1.0f, 1.0f);
+        is.delay = std::max(0.0f, is.delay + BinauralHead::woodworthDelayOffset(cosPsi, HEAD_RADIUS, soundSpeed));
+        is.headCosPsi = cosPsi;
+        is.hasHead = true;
+        for (int b = 0; b < NUM_FREQ_BANDS; ++b) {
+            is.attenuation[b] *= BinauralHead::sphericalHeadGain(
+                static_cast<float>(FREQ_BANDS[b]), cosPsi, HEAD_RADIUS, soundSpeed);
+        }
     }
     return out;
 }
 
-std::vector<AcousticSurface> buildAcousticSurfaces(
-    const std::vector<Viewport3D::WallInfo>& wallInfos,
-    const std::vector<Vec3f>& modelVertices)
-{
-    std::vector<AcousticSurface> surfaces;
-    for (const auto& wi : wallInfos) {
-        Vec3f normalSum = Vec3f::Zero();
-        Vec3f centroidSum = Vec3f::Zero();
-        float totalArea = 0.0f;
-        int validCount = 0;
-        Vec3f firstPoint = Vec3f::Zero();
-
-        for (int triIdx : wi.triangleIndices) {
-            int base = triIdx * 3;
-            if (base + 2 >= static_cast<int>(modelVertices.size())) continue;
-
-            Vec3f v0 = modelVertices[base];
-            Vec3f v1 = modelVertices[base + 1];
-            Vec3f v2 = modelVertices[base + 2];
-            Vec3f e1 = v1 - v0;
-            Vec3f e2 = v2 - v0;
-            Vec3f n = e1.cross(e2);
-            float area = 0.5f * n.norm();
-            if (area < 1e-8f) continue;
-
-            normalSum += n.normalized() * area;
-            centroidSum += (v0 + v1 + v2) / 3.0f * area;
-            totalArea += area;
-            if (validCount == 0) firstPoint = v0;
-            validCount++;
-        }
-
-        if (totalArea < 1e-8f) continue;
-
-        AcousticSurface s;
-        s.normal = normalSum.normalized();
-        s.centroid = centroidSum / totalArea;
-        s.planePoint = firstPoint;
-        s.area = totalArea;
-        s.absorption = wi.absorption;
-        s.scattering = wi.scattering;
-        surfaces.push_back(s);
+float chooseReceiverRadius(const std::vector<Wall>& walls) {
+    if (walls.empty())
+        return 0.35f;
+    AABB box;
+    for (const auto& w : walls) {
+        box.expand(w.triangle.v0);
+        box.expand(w.triangle.v1);
+        box.expand(w.triangle.v2);
     }
-    return surfaces;
+    const Vec3f ext = box.extent();
+    const float vol = std::max(0.0f, ext.x()) * std::max(0.0f, ext.y()) * std::max(0.0f, ext.z());
+    if (vol < 1.0f)
+        return 0.35f;
+    return std::clamp(0.08f * std::cbrt(vol), 0.18f, 0.40f);
 }
 
 } // namespace
@@ -138,7 +163,7 @@ void SimulationWorker::process() {
     for (auto& wi : params_.walls) {
         for (int triIdx : wi.triangleIndices) {
             int baseVert = triIdx * 3;
-            if (baseVert + 2 >= static_cast<int>(params_.modelVertices.size())) continue;
+            if (triIdx < 0 || baseVert + 2 >= static_cast<int>(params_.modelVertices.size())) continue;
 
             Wall wall;
             wall.triangle.v0 = params_.modelVertices[baseVert];
@@ -161,7 +186,7 @@ void SimulationWorker::process() {
     qInfo() << "Built" << walls.size() << "wall triangles in" << phaseTimer.elapsed() << "ms";
 
     // Mesh simplification for dense geometry
-    if (static_cast<int>(walls.size()) > SIMPLIFICATION_THRESHOLD) {
+    if (params_.simplifyDenseMeshes && static_cast<int>(walls.size()) > SIMPLIFICATION_THRESHOLD) {
         phaseTimer.restart();
         int target = static_cast<int>(walls.size() * SIMPLIFICATION_TARGET_RATIO);
         target = std::max(target, SIMPLIFICATION_THRESHOLD);
@@ -188,7 +213,10 @@ void SimulationWorker::process() {
         QString appDir = QCoreApplication::applicationDirPath();
         outputDir = QDir(appDir).filePath("outputs/simulation_" + timestamp);
     }
-    QDir().mkpath(outputDir);
+    if (!QDir().mkpath(outputDir)) {
+        emit error(QString("Failed to create output directory: %1").arg(outputDir));
+        return;
+    }
     scene.saveToFile(QDir(outputDir).filePath("scene.json"));
 
     // Build list of listener indices to render
@@ -223,10 +251,16 @@ void SimulationWorker::process() {
                 continue;
             }
             audioFile.applyVolume(source->volume);
-            int fs = audioFile.sampleRate();
-            const std::vector<float>& inputSamples = audioFile.samples();
+            int srcFs = audioFile.sampleRate();
+            int fs = (params_.sampleRateOverridden && params_.sampleRate > 0) ? params_.sampleRate : srcFs;
+            if (fs <= 0) fs = DEFAULT_SAMPLE_RATE;
+            std::vector<float> inputSamples = audioFile.samples();
             if (inputSamples.empty()) { pairsDoneDG += numListeners; continue; }
+            if (srcFs > 0 && srcFs != fs) {
+                inputSamples = SignalProcessing::resample(inputSamples, srcFs, fs);
+            }
 
+            std::set<QString> usedDgFilenames;
             for (int li : listenerIndices) {
                 if (isCancelled()) { emit error("Cancelled"); return; }
                 auto* listener = scene.getListener(li);
@@ -247,18 +281,25 @@ void SimulationWorker::process() {
                     params_.walls, params_.modelVertices, bvh,
                     dgParams, dgProgress, dgCancel);
 
+                if (isCancelled()) { emit error("Cancelled"); return; }
+                if (!dgResult.error.isEmpty()) { emit error(dgResult.error); return; }
                 if (dgResult.impulseResponse.empty()) {
                     ++pairsDoneDG;
                     continue;
                 }
 
-                auto outMono = SignalProcessing::fftConvolve(inputSamples, dgResult.impulseResponse);
+                int irFs = (dgResult.sampleRate > 0.0f) ? static_cast<int>(std::lround(dgResult.sampleRate)) : DEFAULT_SAMPLE_RATE;
+                std::vector<float> ir = std::move(dgResult.impulseResponse);
+                if (irFs > 0 && irFs != fs) {
+                    ir = SignalProcessing::resample(ir, irFs, fs);
+                }
+
+                auto outMono = SignalProcessing::fftConvolve(inputSamples, ir);
                 SignalProcessing::normalize(outMono, 0.95f);
 
-                // Save mono (DG doesn't inherently produce stereo)
-                QString listenerName = QString::fromStdString(listener->name).replace(' ', '_');
-                QString sourceName = QString::fromStdString(source->name).replace(' ', '_');
-                QString filename = QString("%1_from_%2.wav").arg(listenerName, sourceName);
+                QString listenerName = sanitizeFilename(QString::fromStdString(listener->name));
+                QString sourceName = sanitizeFilename(QString::fromStdString(source->name));
+                QString filename = uniqueFilename(QString("%1_from_%2").arg(listenerName, sourceName), ".wav", usedDgFilenames);
                 if (!RenderExports::saveMonoWav(QDir(outputDir).filePath(filename), fs, outMono))
                     qWarning() << "Failed to write" << filename;
 
@@ -273,19 +314,40 @@ void SimulationWorker::process() {
         return;
     }
 
-    // ========== Ray-tracing path (existing) ==========
-    // Acoustic surfaces are only used by the ISM (the DG path returned above)
-    phaseTimer.restart();
-    auto acousticSurfaces = buildAcousticSurfaces(params_.walls, params_.modelVertices);
-    qInfo() << "Built" << acousticSurfaces.size() << "acoustic surfaces for ISM in" << phaseTimer.elapsed() << "ms";
-
+    // ========== Ray-tracing path (ISM + Monte Carlo) ==========
     int totalPairs = scene.soundSourceCount() * numListeners;
     int pairsDone = 0;
-    int mixedFs = 44100;
+    int mixedFs = 0;
 
     struct MixedStereo { std::vector<float> left; std::vector<float> right; };
+    struct RenderedPair {
+        QString filename;
+        int fs = DEFAULT_SAMPLE_RATE;
+        std::vector<float> left;
+        std::vector<float> right;
+    };
     std::map<int, MixedStereo> mixedPerListener;
+    std::vector<RenderedPair> renderedPairs;
+    std::set<QString> usedFilenames;
+    float globalPeak = 0.0f;
     QJsonArray metricsArray;
+
+    // Shared across all source-listener pairs so the reflector plane BVH is built once
+    ImageSourceMethod ism;
+    std::vector<int> wallToPlane;
+    int totalIsmPlanes = 0;
+    ism.getPlaneMapping(walls, wallToPlane, totalIsmPlanes);
+
+    RayTracer rt;
+    const uint32_t baseSeed = params_.rayTracerSeed ? *params_.rayTracerSeed : std::random_device{}();
+    if (params_.rayTracerSeed)
+        rt.setSeed(*params_.rayTracerSeed);
+
+    const float receiverRadius = chooseReceiverRadius(walls);
+    const float soundSpeed = AirAbsorption::speedOfSound(params_.temperatureC);
+    constexpr int kMaxBounces = 2000;
+    constexpr float kMinEnergy = 1e-7f;
+    auto cancelCheck = [this]() -> bool { return isCancelled(); };
 
     for (int si = 0; si < scene.soundSourceCount(); ++si) {
         auto* source = scene.getSoundSource(si);
@@ -303,15 +365,22 @@ void SimulationWorker::process() {
             continue;
         }
         audioFile.applyVolume(source->volume);
-        int fs = audioFile.sampleRate();
-        mixedFs = fs;
-        Vec3f sourcePos = source->position;
-        const std::vector<float>& inputSamples = audioFile.samples();
+
+        int fs = (params_.sampleRateOverridden && params_.sampleRate > 0)
+            ? params_.sampleRate
+            : (mixedFs > 0 ? mixedFs : audioFile.sampleRate());
+        if (mixedFs == 0)
+            mixedFs = fs;
+
+        std::vector<float> inputSamples = (audioFile.sampleRate() == fs)
+            ? audioFile.samples()
+            : SignalProcessing::resample(audioFile.samples(), audioFile.sampleRate(), fs);
         if (inputSamples.empty()) {
             qWarning() << "No samples loaded for source, skipping";
             pairsDone += numListeners;
             continue;
         }
+        const Vec3f sourcePos = source->position;
 
         for (int li : listenerIndices) {
             if (isCancelled()) { emit error("Cancelled"); return; }
@@ -319,89 +388,129 @@ void SimulationWorker::process() {
             auto* listener = scene.getListener(li);
             if (!listener) continue;
 
-            int pct = 10 + (pairsDone * 80) / std::max(totalPairs, 1);
-            emit progressChanged(pct, QString("Processing %1 -> %2 (stereo)")
+            const QString pairLabel = QString("%1 -> %2")
                 .arg(QString::fromStdString(source->name),
-                     QString::fromStdString(listener->name)));
+                     QString::fromStdString(listener->name));
+            auto emitPairProgress = [&](int subPct, const QString& stage) {
+                int pct = 10 + ((pairsDone * 100 + subPct) * 80) / (100 * std::max(totalPairs, 1));
+                emit progressChanged(pct, QString("%1: %2").arg(stage, pairLabel));
+            };
 
-            Vec3f headCenter, leftEar, rightEar;
-            earPositions(listener, headCenter, leftEar, rightEar);
+            Vec3f headCenter, leftEar, rightEar, rightAxis;
+            earPositions(listener, headCenter, leftEar, rightEar, rightAxis);
+            const bool omniReceiver = params_.receiverModel == ReceiverModel::Omni;
 
-            // ISM using surface-level walls + BVH visibility
+            // Early reflections via beam-pruned coplanar ISM + BVH back-tracing at headCenter
+            emitPairProgress(5, "Computing early reflections (ISM)");
             phaseTimer.restart();
-            ImageSourceMethod ism;
-            auto isLeft  = ism.compute(sourcePos, leftEar,  acousticSurfaces, bvh, params_.maxOrder);
-            auto isRight = ism.compute(sourcePos, rightEar, acousticSurfaces, bvh, params_.maxOrder);
-            isLeft  = filterByHeadOcclusion(isLeft,  leftEar,  headCenter);
-            isRight = filterByHeadOcclusion(isRight, rightEar, headCenter);
-            qInfo() << "  ISM:" << phaseTimer.elapsed() << "ms"
-                    << "(left:" << isLeft.size() << "right:" << isRight.size() << "sources)";
-
+            auto isCenterRaw = ism.compute(sourcePos, headCenter, walls, bvh,
+                                           params_.maxOrder, cancelCheck,
+                                           params_.airAbsorption, params_.temperatureC,
+                                           params_.humidityPercent);
             if (isCancelled()) { emit error("Cancelled"); return; }
 
-            // Ray tracing with BVH
+            std::vector<ImageSource> isLeft, isRight;
+            if (omniReceiver) {
+                isLeft = isCenterRaw;
+            } else {
+                isLeft  = projectImageSourcesToEar(isCenterRaw, headCenter, -rightAxis, soundSpeed);
+                isRight = projectImageSourcesToEar(isCenterRaw, headCenter,  rightAxis, soundSpeed);
+            }
+            qInfo() << "  ISM:" << phaseTimer.elapsed() << "ms"
+                    << "(sources:" << isCenterRaw.size() << ")";
+
+            // Late reverberation & excluded specular facets via Monte Carlo ray tracing
+            emitPairProgress(35, "Tracing rays");
             phaseTimer.restart();
-            RayTracer rt;
-            auto rayLeft  = rt.trace(sourcePos, leftEar,  walls, bvh, params_.nRays, 0.5f, 100, 1e-6f, &headCenter, HEAD_RADIUS, params_.airAbsorption);
-            auto rayRight = rt.trace(sourcePos, rightEar, walls, bvh, params_.nRays, 0.5f, 100, 1e-6f, &headCenter, HEAD_RADIUS, params_.airAbsorption);
+            std::vector<RayContribution> rayLeft, rayRight;
+            if (omniReceiver) {
+                rayLeft = rt.trace(sourcePos, headCenter, walls, bvh,
+                                   params_.nRays, receiverRadius, kMaxBounces, kMinEnergy,
+                                   nullptr, 0.0f, params_.airAbsorption, cancelCheck,
+                                   params_.maxOrder, &wallToPlane, totalIsmPlanes,
+                                   params_.temperatureC, params_.humidityPercent);
+            } else {
+                std::tie(rayLeft, rayRight) = rt.traceStereo(
+                    sourcePos, leftEar, rightEar, walls, bvh,
+                    params_.nRays, receiverRadius, kMaxBounces, kMinEnergy,
+                    &headCenter, HEAD_RADIUS, params_.airAbsorption, cancelCheck,
+                    params_.maxOrder, &wallToPlane, totalIsmPlanes,
+                    params_.temperatureC, params_.humidityPercent);
+            }
+            if (isCancelled()) { emit error("Cancelled"); return; }
             qInfo() << "  Ray tracing:" << phaseTimer.elapsed() << "ms"
                     << "(left:" << rayLeft.size() << "right:" << rayRight.size() << "contributions)";
 
-            if (isCancelled()) { emit error("Cancelled"); return; }
-
+            emitPairProgress(75, "Synthesizing RIR and convolving");
             phaseTimer.restart();
             RoomImpulseResponse rir;
-            auto multibandLeft  = rir.computeMultiband(isLeft,  rayLeft,  fs);
-            auto multibandRight = rir.computeMultiband(isRight, rayRight, fs);
+            const uint32_t pairCarrierSeed = baseSeed * 2654435761u
+                + static_cast<uint32_t>(si * 131 + li * 17);
 
-            auto impulseLeft  = SignalProcessing::combineMultibandRIR(multibandLeft,  fs);
-            auto impulseRight = SignalProcessing::combineMultibandRIR(multibandRight, fs);
+            std::vector<float> impulseLeft, impulseRight;
+            if (omniReceiver) {
+                impulseLeft = rir.synthesizeBroadbandOmni(
+                    isLeft, rayLeft, fs, params_.airAbsorption,
+                    params_.temperatureC, params_.humidityPercent, pairCarrierSeed);
+                impulseRight = impulseLeft;
+            } else {
+                std::tie(impulseLeft, impulseRight) = rir.synthesizeBroadbandStereo(
+                    isLeft, isRight, rayLeft, rayRight, fs, params_.airAbsorption,
+                    params_.temperatureC, params_.humidityPercent, pairCarrierSeed);
+            }
 
-            auto outLeft  = SignalProcessing::fftConvolve(inputSamples, impulseLeft);
-            auto outRight = SignalProcessing::fftConvolve(inputSamples, impulseRight);
+            auto [outLeft, outRight] = SignalProcessing::fftConvolveStereo(inputSamples, impulseLeft, impulseRight);
             qInfo() << "  RIR + convolution:" << phaseTimer.elapsed() << "ms";
+
+            if (isCancelled()) { emit error("Cancelled"); return; }
+            emitPairProgress(95, "Computing metrics and saving audio");
 
             auto rtResult = AcousticMetrics::computeRT(impulseLeft, fs);
             auto splResult = AcousticMetrics::computeSPL(
-                source->volume, isLeft, rayLeft, params_.nRays);
+                source->volume, isCenterRaw, rayLeft, params_.nRays);
 
             QJsonObject pairMetrics;
             pairMetrics["source"] = QString::fromStdString(source->name);
             pairMetrics["listener"] = QString::fromStdString(listener->name);
             if (rtResult.valid) {
-                QJsonObject rt;
-                rt["T20"] = static_cast<double>(rtResult.t20);
-                rt["T30"] = static_cast<double>(rtResult.t30);
-                rt["EDT"] = static_cast<double>(rtResult.edt);
-                pairMetrics["reverberation_time"] = rt;
+                QJsonObject rtJson;
+                rtJson["T20"] = static_cast<double>(rtResult.t20);
+                rtJson["T30"] = static_cast<double>(rtResult.t30);
+                rtJson["EDT"] = static_cast<double>(rtResult.edt);
+                pairMetrics["reverberation_time"] = rtJson;
             }
             if (splResult.valid) {
                 QJsonObject spl;
                 spl["direct_dB"]    = static_cast<double>(splResult.directSPL);
                 spl["reflected_dB"] = static_cast<double>(splResult.reflectedSPL);
                 spl["total_dB"]     = static_cast<double>(splResult.totalSPL);
+                spl["total_dBA"]    = static_cast<double>(splResult.totalSPL_A_weighted);
+                spl["total_dBB"]    = static_cast<double>(splResult.totalSPL_B_weighted);
+                spl["total_dBC"]    = static_cast<double>(splResult.totalSPL_C_weighted);
                 pairMetrics["sound_pressure_level"] = spl;
             }
             metricsArray.append(pairMetrics);
             qInfo() << "  Metrics: T20=" << rtResult.t20 << "s T30=" << rtResult.t30
                     << "s SPL=" << splResult.totalSPL << "dB";
 
-            if (outLeft.empty() && outRight.empty())
+            if (outLeft.empty() && outRight.empty()) {
+                ++pairsDone;
                 continue;
+            }
             if (outLeft.empty()) outLeft.resize(outRight.size(), 0.0f);
             if (outRight.empty()) outRight.resize(outLeft.size(), 0.0f);
             size_t outLen = std::max(outLeft.size(), outRight.size());
             outLeft.resize(outLen, 0.0f);
             outRight.resize(outLen, 0.0f);
 
-            SignalProcessing::normalize(outLeft,  0.95f);
-            SignalProcessing::normalize(outRight, 0.95f);
-
-            QString listenerName = QString::fromStdString(listener->name).replace(' ', '_');
-            QString sourceName = QString::fromStdString(source->name).replace(' ', '_');
-            QString filename = QString("%1_from_%2.wav").arg(listenerName, sourceName);
-            if (!RenderExports::saveStereoWav(QDir(outputDir).filePath(filename), fs, outLeft, outRight))
-                qWarning() << "Failed to write" << filename;
+            for (float& s : outLeft) {
+                if (!std::isfinite(s)) s = 0.0f;
+                globalPeak = std::max(globalPeak, std::abs(s));
+            }
+            for (float& s : outRight) {
+                if (!std::isfinite(s)) s = 0.0f;
+                globalPeak = std::max(globalPeak, std::abs(s));
+            }
 
             MixedStereo& mix = mixedPerListener[li];
             size_t n = std::max(mix.left.size(), outLen);
@@ -410,40 +519,66 @@ void SimulationWorker::process() {
             for (size_t i = 0; i < outLeft.size(); ++i) mix.left[i] += outLeft[i];
             for (size_t i = 0; i < outRight.size(); ++i) mix.right[i] += outRight[i];
 
+            QString listenerName = sanitizeFilename(QString::fromStdString(listener->name));
+            QString sourceName = sanitizeFilename(QString::fromStdString(source->name));
+            QString filename = uniqueFilename(QString("%1_from_%2").arg(listenerName, sourceName), ".wav", usedFilenames);
+            renderedPairs.push_back({filename, fs, std::move(outLeft), std::move(outRight)});
+
             ++pairsDone;
         }
     }
 
+    // Apply one shared gain across all rendered stereo pairs (and mixes, clamped if summing exceeds headroom)
+    float sharedGain = (globalPeak > 1e-12f && std::isfinite(globalPeak)) ? (0.95f / globalPeak) : 1.0f;
+    for (auto& pair : renderedPairs) {
+        for (float& s : pair.left)  s *= sharedGain;
+        for (float& s : pair.right) s *= sharedGain;
+        if (!RenderExports::saveStereoWav(QDir(outputDir).filePath(pair.filename), pair.fs, pair.left, pair.right))
+            qWarning() << "Failed to write" << pair.filename;
+    }
+
     if (scene.soundSourceCount() > 1) {
+        float mixPeak = 0.0f;
+        for (int li : listenerIndices) {
+            auto it = mixedPerListener.find(li);
+            if (it == mixedPerListener.end()) continue;
+            for (float& s : it->second.left) {
+                if (!std::isfinite(s)) s = 0.0f;
+                mixPeak = std::max(mixPeak, std::abs(s));
+            }
+            for (float& s : it->second.right) {
+                if (!std::isfinite(s)) s = 0.0f;
+                mixPeak = std::max(mixPeak, std::abs(s));
+            }
+        }
+        float mixGain = (mixPeak * sharedGain > 0.95f && mixPeak > 1e-12f && std::isfinite(mixPeak)) ? (0.95f / mixPeak) : sharedGain;
+        int outMixFs = (mixedFs > 0) ? mixedFs : params_.sampleRate;
         for (int li : listenerIndices) {
             auto* listener = scene.getListener(li);
             if (!listener || mixedPerListener.find(li) == mixedPerListener.end()
                 || mixedPerListener[li].left.empty()) continue;
             MixedStereo& m = mixedPerListener[li];
-            float maxVal = 0.0f;
-            for (float s : m.left)  maxVal = std::max(maxVal, std::abs(s));
-            for (float s : m.right) maxVal = std::max(maxVal, std::abs(s));
-            if (maxVal > 1.0f) {
-                for (float& s : m.left)  s /= maxVal;
-                for (float& s : m.right) s /= maxVal;
-            }
-            QString listenerName = QString::fromStdString(listener->name).replace(' ', '_');
-            RenderExports::saveStereoWav(QDir(outputDir).filePath(listenerName + "_mixed.wav"), mixedFs, m.left, m.right);
+            for (float& s : m.left)  s *= mixGain;
+            for (float& s : m.right) s *= mixGain;
+            QString listenerName = sanitizeFilename(QString::fromStdString(listener->name));
+            QString mixFilename = uniqueFilename(listenerName + "_mixed", ".wav", usedFilenames);
+            RenderExports::saveStereoWav(QDir(outputDir).filePath(mixFilename), outMixFs, m.left, m.right);
         }
     }
 
     // Save metrics JSON
     if (!metricsArray.isEmpty()) {
+        const int reportedRate = (mixedFs > 0) ? mixedFs : params_.sampleRate;
         QJsonObject metricsRoot;
-        metricsRoot["version"] = "1.0.0";
+        metricsRoot["version"] = SEICHE_VERSION;
         metricsRoot["timestamp"] = QDateTime::currentDateTime().toString(Qt::ISODate);
-        metricsRoot["sample_rate"] = params_.sampleRate;
+        metricsRoot["sample_rate"] = reportedRate;
         metricsRoot["pairs"] = metricsArray;
 
         if (RenderExports::saveJsonObject(QDir(outputDir).filePath("metrics.json"), metricsRoot))
             qInfo() << "Saved metrics for" << metricsArray.size() << "source-listener pairs";
         RenderExports::saveJsonObject(QDir(outputDir).filePath("summary.json"),
-                                      RenderExports::buildMetricsSummary(metricsArray, params_.sampleRate));
+                                      RenderExports::buildMetricsSummary(metricsArray, reportedRate));
         RenderExports::saveMetricsCsv(QDir(outputDir).filePath("metrics.csv"), metricsArray);
     }
 

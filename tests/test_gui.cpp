@@ -11,7 +11,11 @@
 #include "gui/LibraryPanel.h"
 #include "gui/AssetsPanel.h"
 #include "gui/BottomToolbar.h"
+#include "gui/SimulationQueuePanel.h"
 #include "gui/UndoCommands.h"
+#include "acoustics/SimulationQueue.h"
+#include "audio/AudioFile.h"
+#include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -213,6 +217,8 @@ private slots:
 
         QSignalSpy matSpy(&panel, &LibraryPanel::materialSelected);
         emit tree->itemClicked(leaf, 0);
+        QCOMPARE(matSpy.count(), 0);  // single click only selects; double-click applies
+        emit tree->itemDoubleClicked(leaf, 0);
         QCOMPARE(matSpy.count(), 1);
 
         panel.findChild<QLineEdit*>()->setText("velour");
@@ -432,6 +438,69 @@ private slots:
             }
         }
         QVERIFY(foundMove);
+    }
+
+    void testSimulationQueueApproxHoursMinutesFormat() {
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(0, true), QString("< 1m"));
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(45'000, true), QString("< 1m"));
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(45'000, false), QString("< 1m"));
+
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(60'000, true), QString("~1m"));
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(60'000, false), QString("1m"));
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(12 * 60'000 + 10'000, true), QString("~12m"));
+
+        // 59m 45s rounds cleanly to 1h rather than "60m"
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(59 * 60'000 + 45'000, true), QString("~1h"));
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(120 * 60'000, true), QString("~2h"));
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(95 * 60'000, true), QString("~1h 35m"));
+        QCOMPARE(SimulationQueue::formatApproxHoursMinutes(95 * 60'000, false), QString("1h 35m"));
+    }
+
+    void testSimulationQueueDurationEstimatesAndPanelTimer() {
+        SimulationWorker::Params rayParams;
+        rayParams.method = SimMethod::RayTracing;
+        rayParams.nRays = 1000;
+        rayParams.maxOrder = 2;
+
+        SimulationWorker::Params dg3dParams;
+        dg3dParams.method = SimMethod::DG_3D;
+        dg3dParams.dgPolyOrder = 3;
+        dg3dParams.dgMaxFrequency = 1000.0f;
+        dg3dParams.modelVertices = {Vec3f(0, 0, 0), Vec3f(8, 6, 3)};
+
+        const qint64 rayEst = SimulationQueue::estimateDurationMs(rayParams);
+        const qint64 dgEst  = SimulationQueue::estimateDurationMs(dg3dParams);
+        QVERIFY(rayEst > 0 && rayEst < 60'000);
+        QVERIFY(dgEst > 60'000); // large 3D DG solve estimates in minutes/hours
+
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString wavPath = QDir(tempDir.path()).filePath("src.wav");
+        AudioFile af;
+        af.samples() = {0.0f, 0.4f, -0.4f, 0.0f};
+        QVERIFY(af.save(wavPath, 22050));
+
+        rayParams.scene.addSoundSource(Vec3f(0.5f, 0.5f, 0.5f), wavPath.toStdString(), 1.0f, "S1");
+        rayParams.scene.addListener(Vec3f(1.5f, 0.5f, 0.5f), "L1");
+        rayParams.outputDir = QDir(tempDir.path()).filePath("out");
+        rayParams.nRays = 64;
+        rayParams.maxOrder = 1;
+
+        SimulationQueue queue;
+        SimulationQueuePanel panel(&queue);
+        auto* list = panel.findChild<QListWidget*>();
+        QVERIFY(list != nullptr);
+
+        QSignalSpy finishedSpy(&queue, &SimulationQueue::jobFinished);
+        queue.enqueue(rayParams, "Ray: 1 src, 1 lst");
+
+        // Before queued processNext runs, row shows [Queued · < 1m]
+        QCOMPARE(list->count(), 1);
+        QVERIFY(list->item(0)->text().contains("[Queued \u00B7 < 1m]"));
+
+        QVERIFY(finishedSpy.wait(10000));
+        QCoreApplication::processEvents();
+        QVERIFY(list->item(0)->text().contains("[Done \u00B7 < 1m]"));
     }
 };
 
